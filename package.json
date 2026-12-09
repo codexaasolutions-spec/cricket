@@ -1,15 +1,29 @@
 {
-  "name": "pocket-cricket-broadcast-studio",
+  "name": "pocket-cricket-web",
   "private": true,
-  "description": "Convenience wrapper: the app lives in web-app/. Every command is forwarded there.",
+  "version": "1.0.0",
+  "description": "Pocket Cricket Broadcast Studio - Progressive Web App + streaming/sync gateway",
+  "workspaces": [
+    "client",
+    "server"
+  ],
   "scripts": {
-    "postinstall": "cd web-app && npm install --no-audit --no-fund",
-    "build": "cd web-app && npm run build",
-    "start": "cd web-app && npm start",
-    "dev": "cd web-app && npm run dev",
-    "test": "cd web-app && npm test",
-    "typecheck": "cd web-app && npm run typecheck",
-    "test:smoke": "cd web-app && npm run test:smoke",
-    "package": "cd web-app && npm run package"
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build -w client && npm run build -w server",
+    "start": "npm run start -w server",
+    "test": "npm run test -w client && npm run test -w server",
+    "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
+    "smoke": "tsx scripts/smoke.ts",
+    "test:smoke": "npm run build -w client && tsx scripts/smoke.ts",
+    "package": "node scripts/package.mjs"
+  },
+  "engines": {
+    "node": ">=20.10"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  },
+  "allowScripts": {
+    "ffmpeg-static@5.3.0": true
   }
 }

@@ -1,15 +1,18 @@
-# Gradle / Android
-.gradle/
-**/build/
-local.properties
-*.iml
-.idea/
-captures/
-.externalNativeBuild/
-.cxx/
-*.keystore
-*.jks
-# Local test output (scripts/run-core-tests.sh)
-build-local/
+# Dependencies and build output (recreated by npm install / npm run build)
+node_modules/
+client/dist/
+server/dist/
+client/test-output/
+server/test-output/
+.vite/
 
+# Local gateway data (self-signed certificate) and secrets
+server/data/
+.env
+.env.*
+!.env.example
+
+# Local artefacts
 *.zip
+*.log
+test-results-smoke.json

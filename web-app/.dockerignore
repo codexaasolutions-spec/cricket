@@ -1,0 +1,8 @@
+node_modules
+**/node_modules
+client/dist
+server/dist
+server/data
+**/test-output
+.env
+*.zip

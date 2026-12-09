@@ -1,0 +1,20 @@
+{
+  "format": "pocket-cricket-graphics",
+  "version": 1,
+  "themeId": "night_cricket",
+  "showScorebar": true,
+  "showThisOver": true,
+  "showBatters": true,
+  "showBowler": true,
+  "showTitleBug": true,
+  "showEquation": true,
+  "offsetX": 0,
+  "offsetY": 0,
+  "scale": 1,
+  "opacity": 1,
+  "safeArea": 0.035,
+  "textScale": 1,
+  "animationScale": 1,
+  "animations": {},
+  "teamColorOverrides": {}
+}

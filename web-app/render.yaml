@@ -1,0 +1,26 @@
+# Render Blueprint for the streaming gateway (the part Vercel cannot run: WebSockets + ffmpeg).
+# Render terminates HTTPS, so the gateway itself runs plain HTTP behind it.
+# Fill the "sync: false" values in the Render dashboard; never commit real values.
+services:
+  - type: web
+    name: pocket-cricket-gateway
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # A free instance sleeps when idle and is too slow to encode video; use a paid one (Starter or above).
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: HTTPS_MODE
+        value: "off"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ALLOWED_RTMP_HOSTS
+        value: "*.facebook.com"
+      - key: MAX_STREAMS
+        value: "2"
+      # Your Vercel address, e.g. https://pocket-cricket.vercel.app (comma-separate several)
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Shared code (6+ characters) the phones enter under Broadcast settings → Gateway
+      - key: ACCESS_CODE
+        sync: false

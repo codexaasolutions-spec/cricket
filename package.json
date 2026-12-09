@@ -1,0 +1,15 @@
+{
+  "name": "pocket-cricket-broadcast-studio",
+  "private": true,
+  "description": "Convenience wrapper: the app lives in web-app/. Every command is forwarded there.",
+  "scripts": {
+    "postinstall": "cd web-app && npm install --no-audit --no-fund",
+    "build": "cd web-app && npm run build",
+    "start": "cd web-app && npm start",
+    "dev": "cd web-app && npm run dev",
+    "test": "cd web-app && npm test",
+    "typecheck": "cd web-app && npm run typecheck",
+    "test:smoke": "cd web-app && npm run test:smoke",
+    "package": "cd web-app && npm run package"
+  }
+}

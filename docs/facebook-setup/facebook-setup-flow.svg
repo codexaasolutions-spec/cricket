@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300" font-family="sans-serif">
+  <rect width="900" height="300" fill="#0B0F14"/>
+  <g fill="#121820" stroke="#273241" stroke-width="2">
+    <rect x="30" y="40" width="250" height="220" rx="10"/><rect x="330" y="40" width="250" height="220" rx="10"/><rect x="630" y="40" width="240" height="220" rx="10"/>
+  </g>
+  <text x="155" y="75" fill="#E8EDF3" font-size="18" text-anchor="middle" font-weight="bold">1. Live Producer</text>
+  <text x="155" y="100" fill="#8B98A9" font-size="13" text-anchor="middle">facebook.com/live/producer</text>
+  <rect x="55" y="120" width="200" height="34" rx="4" fill="#1A222D"/><text x="65" y="142" fill="#8B98A9" font-size="12">Server URL  rtmps://…/rtmp/</text>
+  <rect x="55" y="166" width="200" height="34" rx="4" fill="#1A222D"/><text x="65" y="188" fill="#8B98A9" font-size="12">Stream key  FB-••••••••</text>
+  <text x="155" y="235" fill="#FFB020" font-size="13" text-anchor="middle">Copy both</text>
+  <text x="455" y="75" fill="#E8EDF3" font-size="18" text-anchor="middle" font-weight="bold">2. Pocket Cricket</text>
+  <text x="455" y="100" fill="#8B98A9" font-size="13" text-anchor="middle">Broadcast settings</text>
+  <rect x="355" y="120" width="200" height="34" rx="4" fill="#1A222D"/><text x="365" y="142" fill="#E8EDF3" font-size="12">Paste Server URL</text>
+  <rect x="355" y="166" width="200" height="34" rx="4" fill="#1A222D"/><text x="365" y="188" fill="#E8EDF3" font-size="12">Paste Stream key → Save</text>
+  <text x="455" y="235" fill="#19C37D" font-size="13" text-anchor="middle">Test connection ✓</text>
+  <text x="750" y="75" fill="#E8EDF3" font-size="18" text-anchor="middle" font-weight="bold">3. Go live</text>
+  <circle cx="750" cy="150" r="42" fill="#FF3B30"/><text x="750" y="156" fill="#fff" font-size="18" text-anchor="middle" font-weight="bold">LIVE</text>
+  <text x="750" y="235" fill="#8B98A9" font-size="13" text-anchor="middle">Studio → GO LIVE</text>
+  <g stroke="#FFB020" stroke-width="3" fill="none"><path d="M285 150 L325 150"/><path d="M585 150 L625 150"/></g>
+  <g fill="#FFB020"><path d="M325 150 l-10 -6 v12z"/><path d="M625 150 l-10 -6 v12z"/></g>
+</svg>

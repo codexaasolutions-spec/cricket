@@ -97,7 +97,7 @@ export async function runReadiness(prefs: StreamPrefs, streamKey: string | null,
     } catch (e) { items.push({ key: 'upload', level: 'WARN', detail: `Upload speed unknown (${(e as Error).message}) — use Test connection` }); }
   } else items.push({ key: 'upload', level: 'WARN', detail: 'Upload speed unknown — use Test connection' });
   items.push({ key: 'storage', level: h.freeStorageMb < 0 ? 'WARN' : h.freeStorageMb < 300 ? 'FAIL' : h.freeStorageMb < 2000 ? 'WARN' : 'OK', detail: h.freeStorageMb < 0 ? 'Free storage unknown' : `${h.freeStorageMb} MB available to this app` });
-  items.push({ key: 'battery', level: h.batteryPercent < 0 ? 'WARN' : h.charging ? 'OK' : h.batteryPercent < 20 ? 'FAIL' : h.batteryPercent < 50 ? 'WARN' : 'OK',
+  items.push({ key: 'battery', level: h.batteryPercent < 0 ? 'WARN' : h.charging ? 'OK' : h.batteryPercent < 50 ? 'WARN' : 'OK',
     detail: `${h.batteryPercent < 0 ? 'Battery level unknown' : `${h.batteryPercent}%${h.charging ? ' (charging)' : ''}`} — long streams use a lot of battery; a power bank is recommended` });
   items.push({ key: 'temperature', level: isCritical(h) ? 'FAIL' : isHot(h) ? 'WARN' : 'OK', detail: h.pressure ? `CPU pressure: ${h.pressure}` : 'Device temperature is not available to web apps; the studio lowers quality automatically if frames start dropping' });
   const mime = pickRecorderMime();

@@ -26,6 +26,14 @@ The gateway's LAN addresses, used to tell users which address to open on the pho
 { "addresses": ["192.168.1.3"], "port": 8443, "https": true }
 ```
 
+### `POST /api/verify-code` — check the access code
+
+Used by Broadcast settings → Gateway → Save, so a wrong code is reported there instead of at GO LIVE.
+Same origin check and rate limit as `/api/probe`; the code is compared in constant time and never logged.
+
+Request: `{ "accessCode": "…" }` → `200 { "ok": true, "accessCodeRequired": true }`, `401` wrong or missing code,
+`403` foreign origin, `429` too many attempts.
+
 ### `POST /api/probe` — "Test connection"
 
 Performs a real RTMP(S) connect + publish handshake with the destination, then disconnects. No media is

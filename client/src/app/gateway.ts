@@ -47,6 +47,24 @@ export async function gatewayHealth(base: string, timeoutMs = 5000): Promise<Gat
 }
 
 /** "Test connection": the gateway performs a real RTMP(S) connect + publish handshake, then disconnects. */
+/**
+ * Checks the access code against the gateway (POST /api/verify-code). `required` is false when the
+ * gateway has no code configured, so any code passes there.
+ */
+export async function verifyAccessCode(base: string, accessCode: string | null): Promise<{ ok: boolean; required: boolean; message: string }> {
+  try {
+    const r = await fetch(new URL('/api/verify-code', base), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store',
+      body: JSON.stringify({ accessCode: accessCode ?? undefined }),
+    });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; accessCodeRequired?: boolean; message?: string };
+    if (r.status === 404) return { ok: true, required: false, message: '' }; // older gateway without the endpoint
+    return { ok: j.ok === true, required: j.accessCodeRequired !== false, message: j.message ?? `Gateway answered ${r.status}` };
+  } catch (e) {
+    return { ok: false, required: true, message: `Streaming gateway not reachable (${(e as Error).message})` };
+  }
+}
+
 export async function probeDestination(base: string, serverUrl: string, streamKey: string, accessCode: string | null): Promise<{ ok: boolean; message: string; ms?: number }> {
   try {
     const r = await fetch(new URL('/api/probe', base), {

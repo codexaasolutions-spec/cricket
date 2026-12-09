@@ -108,6 +108,11 @@ describe('HTTP', () => {
     const post = (body: unknown) => fetch(`${b}/api/probe`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
     expect((await post({ serverUrl: 'rtmp://127.0.0.1/live', streamKey: 'k' })).message).toContain('access code');
     expect((await post({ serverUrl: 'rtmp://127.0.0.1/live', streamKey: 'k', accessCode: 'letmein-123' })).message).toContain('does not allow');
+    const verify = (code?: string) => fetch(`${b}/api/verify-code`, { method: 'POST', body: JSON.stringify({ accessCode: code }) });
+    expect((await verify('letmein-123')).status).toBe(200);
+    expect((await verify('LETMEIN-123')).status).toBe(401);
+    expect((await verify()).status).toBe(401);
+    expect((await fetch(`${b}/api/verify-code`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: '{}' })).status).toBe(403);
     const ws = new WebSocket(`ws://127.0.0.1:${locked.port}/ws/ingest`);
     await new Promise((r) => ws.once('open', r));
     const msgs: Record<string, unknown>[] = [];

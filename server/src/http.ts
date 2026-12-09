@@ -79,6 +79,15 @@ export function createHandler(cfg: Config) {
       if (url.pathname === '/api/lan' && req.method === 'GET') {
         return json(res, 200, { addresses: lanAddresses(), port: cfg.port, https: cfg.httpsMode !== 'off' });
       }
+      if (url.pathname === '/api/verify-code') {
+        // Lets the app confirm the access code it will use, without a destination. Same checks as /api/probe.
+        if (req.method !== 'POST') return json(res, 405, { ok: false, message: 'Method not allowed' });
+        if (!originAllowed(req, cfg)) return json(res, 403, { ok: false, message: 'Origin not allowed' });
+        if (!probeLimiter.allow(ip)) return json(res, 429, { ok: false, message: 'Too many tests. Wait a minute.', retryable: true });
+        const body = await readJson(req);
+        if (!codeMatches(cfg, body.accessCode)) return json(res, 401, { ok: false, message: 'Gateway access code is wrong.', retryable: false });
+        return json(res, 200, { ok: true, accessCodeRequired: !!cfg.accessCode });
+      }
       if (url.pathname === '/api/probe') {
         if (req.method !== 'POST') return json(res, 405, { ok: false, message: 'Method not allowed' });
         if (!originAllowed(req, cfg)) return json(res, 403, { ok: false, message: 'Origin not allowed' });

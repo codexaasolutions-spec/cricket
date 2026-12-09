@@ -8,7 +8,7 @@ import { Chip, ScreenScaffold, SectionLabel, Slider, SwitchRow, TextField } from
 import { QUALITY_PRESETS, streamBitrate, streamFps, type QualityPreset } from '../../data/settings';
 import { SecureStore } from '../../data/secure';
 import { RtmpUrl } from '../../core/rtmp/url';
-import { defaultGateway, gatewayHealth, probeDestination } from '../../app/gateway';
+import { defaultGateway, gatewayHealth, probeDestination, verifyAccessCode } from '../../app/gateway';
 import { pickRecorderMime } from '../../broadcast/health';
 
 async function encoderSupports(w: number, h: number, fps: number, bitrate: number): Promise<boolean> {
@@ -84,7 +84,7 @@ export function StreamSettingsScreen() {
     const k = key || (await s.secure.get(SecureStore.STREAM_KEY)) || '';
     try {
       RtmpUrl.parse(url, k);
-      const r = await probeDestination(s.gateway(), url, k, await s.secure.get(SecureStore.GATEWAY_ACCESS_CODE));
+      const r = await probeDestination(s.gateway(), url, k, access.trim() || (await s.secure.get(SecureStore.GATEWAY_ACCESS_CODE)));
       setMessage(r.ok ? t('test_ok', r.ms ?? 0) : r.message);
     } catch (e) { setMessage((e as Error).message); }
     setTesting(false);
@@ -93,11 +93,21 @@ export function StreamSettingsScreen() {
     const g = gateway.trim().replace(/\/+$/, '');
     if (g && !/^https?:\/\/[^\s/]+/i.test(g)) { setGwMessage('http(s)://…'); return; }
     upd((p) => ({ ...p, gatewayUrl: g }));
-    if (access) { await s.secure.put(SecureStore.GATEWAY_ACCESS_CODE, access.trim()); setAccess(''); setHasAccess(true); }
+    const base = g || defaultGateway();
     setGwMessage(t('testing'));
     try {
-      const h = await gatewayHealth(g || defaultGateway());
-      setGwMessage(h.ok ? `${t('saved')} · gateway ${h.version}${h.ffmpeg ? '' : ' · ffmpeg missing!'}${h.accessCode ? ' · 🔒' : ''}` : 'Gateway not healthy');
+      const h = await gatewayHealth(base);
+      if (!h.ok) { setGwMessage('Gateway not healthy'); return; }
+      const info = `gateway ${h.version}${h.ffmpeg ? '' : ' · ffmpeg missing!'}`;
+      const code = access.trim() || (await s.secure.get(SecureStore.GATEWAY_ACCESS_CODE));
+      if (h.accessCode) {
+        if (!code) { setGwMessage(`${info} · ${wt(t, 'gateway_code_needed')}`); return; }
+        // Check the code with the gateway before saving it, so a wrong code is reported here, not at GO LIVE.
+        const v = await verifyAccessCode(base, code);
+        if (!v.ok) { setGwMessage(`${info} · ${v.message}`); return; }
+      }
+      if (access.trim()) { await s.secure.put(SecureStore.GATEWAY_ACCESS_CODE, access.trim()); setAccess(''); setHasAccess(true); }
+      setGwMessage(`${t('saved')} · ${info}${h.accessCode ? ` · 🔒 ${wt(t, 'gateway_code_ok')}` : ''}`);
     } catch (e) { setGwMessage((e as Error).message); }
   };
   const presetLine = (p: QualityPreset) => `${p.width}x${p.height} • ${p.fps} fps • ${p.bitrate / 1000} kbps`;

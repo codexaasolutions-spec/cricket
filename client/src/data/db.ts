@@ -51,8 +51,10 @@ export interface AuditRow { rowId?: number; matchId: string; at: number; action:
 export interface MediaRow { key: string; blob: Blob; type: string; updatedAt: number }
 export interface RecordingRow { id: string; name: string; matchId: string | null; createdAt: number; mimeType: string; size: number; durationMs: number; clean: boolean; blob: Blob }
 export interface KvRow { key: string; value: unknown }
+export interface SyncReceiptRow { matchId: string; commandId: string; status: 'APPLIED' | 'DUPLICATE' | 'REJECTED'; reason: string | null }
 
 export interface PcbsDB extends DBSchema {
+  sync_receipts: { key: [string, string]; value: SyncReceiptRow; indexes: { matchId: string } };
   teams: { key: string; value: TeamRow; indexes: { name: string } };
   players: { key: string; value: PlayerRow; indexes: { teamId: string } };
   matches: { key: string; value: MatchRow; indexes: { updatedAt: number } };
@@ -65,7 +67,7 @@ export interface PcbsDB extends DBSchema {
 }
 
 export const DB_NAME = 'pocket_cricket';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export type Db = IDBPDatabase<PcbsDB>;
 
@@ -82,6 +84,7 @@ export function openAppDb(name = DB_NAME): Promise<Db> {
         db.createObjectStore('recordings', { keyPath: 'id' }).createIndex('createdAt', 'createdAt');
         db.createObjectStore('secure', { keyPath: 'key' });
       }
+      if (oldVersion < 2) db.createObjectStore('sync_receipts', { keyPath: ['matchId', 'commandId'] }).createIndex('matchId', 'matchId');
     },
     blocked() { /* another tab holds an older version open; it reloads on versionchange */ },
     blocking() { location.reload(); },

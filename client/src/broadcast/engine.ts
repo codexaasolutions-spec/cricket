@@ -6,7 +6,8 @@
  *
  * The preview IS the output canvas, so what the operator sees is exactly what viewers get.
  */
-import { Canvas2DOverlay, ImageRegistry, type OverlayComposer } from '../core/overlay';
+import { ImageRegistry, type OverlayComposer } from '../core/overlay';
+import { OverlayLayer } from './overlayLayer';
 import { Observable, streamBitrate, streamFps, streamHeight, streamWidth, type StreamPrefs } from '../data/settings';
 import type { Repository } from '../data/repository';
 import { IngestClient, type IngestStats, type StreamState } from './ingest';
@@ -47,7 +48,7 @@ const initialStatus = (): EngineStatus => ({
 type Caps = MediaTrackCapabilities & { zoom?: { min: number; max: number; step: number }; torch?: boolean; exposureCompensation?: { min: number; max: number; step: number }; focusMode?: string[]; pointsOfInterest?: unknown };
 
 /** Timer that keeps ticking in background tabs (worker timers are not throttled like rAF). */
-function workerTicker(intervalMs: number, tick: () => void): () => void {
+function workerTicker(intervalMs: number, tick: () => void): { stop(): void; setInterval(ms: number): void } {
   try {
     const src = `let t=null;onmessage=e=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data)}`;
     const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
@@ -55,10 +56,10 @@ function workerTicker(intervalMs: number, tick: () => void): () => void {
     URL.revokeObjectURL(url);
     w.onmessage = tick;
     w.postMessage(intervalMs);
-    return () => { w.postMessage(0); w.terminate(); };
+    return { stop: () => { w.postMessage(0); w.terminate(); }, setInterval: (ms) => w.postMessage(ms) };
   } catch {
-    const t = setInterval(tick, intervalMs);
-    return () => clearInterval(t);
+    let timer = setInterval(tick, intervalMs);
+    return { stop: () => clearInterval(timer), setInterval: (ms) => { clearInterval(timer); timer = setInterval(tick, ms); } };
   }
 }
 
@@ -69,8 +70,9 @@ export class BroadcastEngine {
   /** Event labels with wall-clock time, for cutting highlight clips from the recording. */
   readonly highlightMarks: { label: string; at: number }[] = [];
   private ctx: CanvasRenderingContext2D;
-  private overlay: Canvas2DOverlay;
+  private overlay: OverlayLayer;
   private cleanCanvas: HTMLCanvasElement | null = null;
+  private cleanStream: MediaStream | null = null;
   private video: HTMLVideoElement;
   private camStream: MediaStream | null = null;
   private micStream: MediaStream | null = null;
@@ -79,7 +81,7 @@ export class BroadcastEngine {
   private analyser: AnalyserNode | null = null;
   private audioDest: MediaStreamAudioDestinationNode | null = null;
   private outStream: MediaStream | null = null;
-  private stopTicker: (() => void) | null = null;
+  private ticker: ReturnType<typeof workerTicker> | null = null;
   private ingest: IngestClient | null = null;
   private recorder: SegmentedRecorder | null = null;
   private cleanRecorder: SegmentedRecorder | null = null;
@@ -95,6 +97,11 @@ export class BroadcastEngine {
   private overloaded = false;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private muted = false;
+  private ticking = false;
+  private cameraStart: Promise<void> | null = null;
+  private released = false;
+  private slowStreak = 0;
+  private healthyStreak = 0;
   private set(p: Partial<EngineStatus>) { this.status.set({ ...this.status.value, ...p }); }
 
   constructor(private readonly composer: OverlayComposer, private prefs: StreamPrefs, private readonly repo: Repository, private readonly ai: AiAssistant | null, private readonly matchId: string | null) {
@@ -102,13 +109,14 @@ export class BroadcastEngine {
     this.canvas.width = streamWidth(prefs);
     this.canvas.height = streamHeight(prefs);
     this.ctx = this.canvas.getContext('2d', { alpha: false, desynchronized: true })!;
-    this.overlay = new Canvas2DOverlay(this.ctx, this.images);
+    this.overlay = new OverlayLayer(this.images);
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.playsInline = true;
     this.video.setAttribute('playsinline', '');
     this.fpsLimit = streamFps(prefs);
     this.currentBitrate = streamBitrate(prefs);
+    Object.defineProperty(this.canvas, 'broadcastDiagnostics', { get: () => this.diagnostics() });
     startPressureObserver();
   }
 
@@ -116,9 +124,22 @@ export class BroadcastEngine {
   get outputHeight() { return this.canvas.height; }
   /** A separate muted monitor can share the existing camera stream without opening another camera. */
   get cameraStream(): MediaStream | null { return this.camStream; }
+  diagnostics() {
+    return { at: new Date().toISOString(), matchId: this.matchId, score: this.composer.broadcastData?.scoreText,
+      state: this.status.value, output: { width: this.outputWidth, height: this.outputHeight },
+      graphics: { rasterizations: this.overlay.rasterizations, cacheHits: this.overlay.cacheHits, lastRenderMs: this.overlay.lastRenderMs, version: this.composer.version } };
+  }
 
   /** Opens the camera + microphone and starts the compositor; preview only, nothing is sent yet. */
   async startCamera(): Promise<void> {
+    if (this.released) throw new Error('Broadcast engine has been released');
+    if (this.status.value.cameraOn) return;
+    if (this.cameraStart) return this.cameraStart;
+    this.cameraStart = this.openCamera();
+    try { await this.cameraStart; } finally { this.cameraStart = null; }
+  }
+
+  private async openCamera(): Promise<void> {
     const p = this.prefs;
     const w = streamWidth(p), h = streamHeight(p);
     const landscapeSensor = (p.extraRotation === 90 || p.extraRotation === 270) ? h >= w : w >= h;
@@ -134,6 +155,7 @@ export class BroadcastEngine {
       if (p.cameraId && (e as Error).name === 'OverconstrainedError') this.camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: p.useFrontCamera ? 'user' : 'environment' }, audio: false });
       else { this.set({ error: `Camera could not start: ${cameraError(e)}` }); throw e; }
     }
+    if (this.released) { this.camStream.getTracks().forEach((track) => track.stop()); this.camStream = null; return; }
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         video: false,
@@ -143,13 +165,20 @@ export class BroadcastEngine {
       this.micStream = null;
       this.set({ error: `Microphone unavailable (${cameraError(e)}) — the stream will have silent audio.` });
     }
+    if (this.released) {
+      for (const track of [...(this.camStream?.getTracks() ?? []), ...(this.micStream?.getTracks() ?? [])]) track.stop();
+      this.camStream = null; this.micStream = null;
+      return;
+    }
     this.video.srcObject = this.camStream;
     await this.video.play().catch(() => undefined);
     this.setupAudio();
     this.readCapabilities();
     this.outStream = this.canvas.captureStream(streamFps(p));
     if (this.audioDest) for (const t of this.audioDest.stream.getAudioTracks()) this.outStream.addTrack(t);
-    this.stopTicker = workerTicker(Math.floor(1000 / 60), () => this.renderFrame());
+    await document.fonts?.ready;
+    this.fpsWindowStart = performance.now();
+    this.ticker = workerTicker(1000 / streamFps(p), () => this.renderFrame());
     this.statsTimer = setInterval(() => void this.tick(), 1000);
     this.set({ cameraOn: true, hasAudio: this.micStream != null, targetKbps: Math.round(this.currentBitrate / 1000) });
   }
@@ -220,8 +249,9 @@ export class BroadcastEngine {
 
   private renderFrame() {
     const now = performance.now();
-    if (now - this.lastDraw < 1000 / this.fpsLimit - 2) return;
-    this.lastDraw = now;
+    const interval = 1000 / this.fpsLimit;
+    if (now - this.lastDraw < interval - 2) return;
+    this.lastDraw = now - ((now - this.lastDraw) % interval);
     const W = this.canvas.width, H = this.canvas.height;
     const t0 = performance.now();
     this.drawCamera(this.ctx, W, H);
@@ -229,7 +259,10 @@ export class BroadcastEngine {
       const cg = this.cleanCanvas.getContext('2d')!;
       cg.drawImage(this.canvas, 0, 0);
     }
-    try { this.composer.render(this.overlay, W, H, now); } catch (e) { this.set({ error: `Graphics error: ${(e as Error).message}` }); }
+    try { this.overlay.draw(this.ctx, this.composer, W, H, now); } catch (e) {
+      const error = `Graphics error: ${(e as Error).message}`;
+      if (this.status.value.error !== error) this.set({ error });
+    }
     this.ai?.analyse(this.video, this.video.videoWidth, this.video.videoHeight, now);
     const took = performance.now() - t0;
     if (took > 1000 / this.fpsLimit) this.slowTicks++;
@@ -265,6 +298,7 @@ export class BroadcastEngine {
         this.cleanCanvas.width = this.canvas.width; this.cleanCanvas.height = this.canvas.height;
         // Clean feed = camera only: draw the camera before graphics each frame.
         const cleanStream = this.cleanCanvas.captureStream(streamFps(p));
+        this.cleanStream = cleanStream;
         if (this.audioDest) for (const t of this.audioDest.stream.getAudioTracks()) cleanStream.addTrack(t.clone());
         this.cleanRecorder = new SegmentedRecorder(cleanStream, mime, this.currentBitrate, this.repo, 'PocketCricket_clean', this.matchId, true);
         await this.cleanRecorder.start();
@@ -279,16 +313,21 @@ export class BroadcastEngine {
 
   /** About once a second: stats, adaptive bitrate, overload protection (port of BroadcastEngine.tick). */
   private async tick() {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
     const now = performance.now();
     const secs = (now - this.fpsWindowStart) / 1000;
     this.renderedFps = this.frames / Math.max(0.001, secs);
     // Overload protection: if frames take longer than the budget for several seconds, lower the frame rate.
     const slow = this.slowTicks / Math.max(1, this.frames) > 0.3 || this.renderedFps < this.fpsLimit * 0.7;
     this.frames = 0; this.slowTicks = 0; this.fpsWindowStart = now;
-    this.overloaded = slow;
+    if (slow) { this.healthyStreak = 0; this.slowStreak++; if (this.slowStreak >= 3) this.overloaded = true; }
+    else { this.slowStreak = 0; this.healthyStreak++; if (this.healthyStreak >= 5) this.overloaded = false; }
     const health = await healthSnapshot(this.overloaded);
     const target = streamFps(this.prefs);
-    this.fpsLimit = isCritical(health) ? Math.min(target, 15) : isHot(health) ? Math.min(target, 20) : target;
+    const fpsLimit = isCritical(health) ? Math.min(target, 15) : isHot(health) ? Math.min(target, 20) : target;
+    if (fpsLimit !== this.fpsLimit) { this.fpsLimit = fpsLimit; this.ticker?.setInterval(1000 / fpsLimit); }
     const ing = this.ingest;
     if (ing && this.prefs.adaptiveBitrate && ing.state === 'LIVE') {
       const max = streamBitrate(this.prefs);
@@ -317,6 +356,8 @@ export class BroadcastEngine {
       recordingWarning: this.recorder?.warning ?? this.cleanRecorder?.warning ?? null,
       recording: this.recorder != null && !this.recorder.stopped,
     });
+    } catch (error) { this.set({ error: `Broadcast health check failed: ${(error as Error).message}` }); }
+    finally { this.ticking = false; }
   }
 
   markHighlight(label: string) {
@@ -331,19 +372,27 @@ export class BroadcastEngine {
     this.recorder = null; this.cleanRecorder = null;
     this.cleanCanvas = null;
     await Promise.all([r?.stop(), cr?.stop()]);
+    for (const track of this.cleanStream?.getTracks() ?? []) track.stop();
+    this.cleanStream = null;
     this.set({ streamState: 'STOPPED', recording: false, bitrateKbps: 0, liveSinceMs: 0, streamMessage: null });
   }
 
   get isLive(): boolean { const s = this.status.value.streamState; return s === 'LIVE' || s === 'CONNECTING' || s === 'RECONNECTING' || this.status.value.recording; }
 
   async release(): Promise<void> {
+    if (this.released) return;
+    this.released = true;
     await this.stopLive();
-    this.stopTicker?.(); this.stopTicker = null;
+    this.ticker?.stop(); this.ticker = null;
     if (this.statsTimer) clearInterval(this.statsTimer);
     for (const t of [...(this.camStream?.getTracks() ?? []), ...(this.micStream?.getTracks() ?? [])]) t.stop();
     this.camStream = null; this.micStream = null;
+    for (const track of this.outStream?.getTracks() ?? []) track.stop();
+    this.outStream = null;
     void this.audioCtx?.close().catch(() => undefined); this.audioCtx = null;
     this.video.srcObject = null;
+    this.gain = null; this.analyser = null; this.audioDest = null;
+    this.overlay.release(); this.images.clear();
     this.status.set(initialStatus());
   }
 }

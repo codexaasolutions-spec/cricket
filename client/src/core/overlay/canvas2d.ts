@@ -9,18 +9,26 @@ const ALIGNS: Record<Align, CanvasTextAlign> = { LEFT: 'left', CENTER: 'center',
 
 /** Registry of images (team logos, player photos) the overlay may draw by key. */
 export class ImageRegistry {
+  version = 0;
   private images = new Map<string, CanvasImageSource>();
-  set(key: string, img: CanvasImageSource | null) { if (img) this.images.set(key, img); else this.images.delete(key); }
+  set(key: string, img: CanvasImageSource | null) { if (img) this.images.set(key, img); else this.images.delete(key); this.version++; }
   get(key: string) { return this.images.get(key); }
-  clear() { this.images.clear(); }
+  clear() { this.images.clear(); this.version++; }
 }
 
 export class Canvas2DOverlay implements OverlayCanvas {
+  private depth = 0;
   private measureCache = new Map<string, number>();
   constructor(private readonly g: Ctx2D, private readonly images: ImageRegistry = new ImageRegistry(), private readonly fontFamily = OVERLAY_FONT) {}
 
-  save() { this.g.save(); }
-  restore() { this.g.restore(); }
+  save() { this.g.save(); this.depth++; }
+  restore() { if (this.depth > 0) { this.g.restore(); this.depth--; } }
+  /** Recover every nested transform/clip, even if a graphic throws midway through a frame. */
+  frame(draw: () => void) {
+    const depth = this.depth;
+    this.save();
+    try { draw(); } finally { while (this.depth > depth) this.restore(); }
+  }
   translate(dx: number, dy: number) { this.g.translate(dx, dy); }
   scale(sx: number, sy: number, px = 0, py = 0) {
     if (px !== 0 || py !== 0) { this.g.translate(px, py); this.g.scale(sx, sy); this.g.translate(-px, -py); }
@@ -115,12 +123,13 @@ export class Canvas2DOverlay implements OverlayCanvas {
     const img = this.images.get(key);
     if (!img) return false;
     const g = this.g;
-    g.save();
-    g.beginPath();
-    g.arc((l + r) / 2, (t + b) / 2, Math.min(r - l, b - t) / 2, 0, Math.PI * 2);
-    g.clip();
-    g.drawImage(img, l, t, r - l, b - t);
-    g.restore();
+    this.save();
+    try {
+      g.beginPath();
+      g.arc((l + r) / 2, (t + b) / 2, Math.min(r - l, b - t) / 2, 0, Math.PI * 2);
+      g.clip();
+      g.drawImage(img, l, t, r - l, b - t);
+    } finally { this.restore(); }
     return true;
   }
 }

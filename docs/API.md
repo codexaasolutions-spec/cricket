@@ -129,6 +129,12 @@ frames.
 | 4429 | Too many scoring phones |
 | 4503 | Relay full |
 
+### Scoring reliability extensions (protocol v1, negotiated)
+
+New controllers advertise `features: ["snapshot_delta_v1", "snapshot_chunks_v1"]` in `hello`. Older peers retain full `snapshot` messages. `welcome` and snapshots include a host `epoch`; revisions are monotonic within it. Full snapshots remain `{t:"snapshot",version,epoch,data}`. A delta is `{t:"snapshot_delta",version,epoch,baseVersion,prefix,events}`: preserve the common event prefix, then replace the suffix with the supplied encoded events. A wrong base revision requests `{t:"snapshot_request"}`. Reconnect always starts from full state. Old/duplicate revisions cannot overwrite newer state.
+
+Large full/delta recovery messages can be JSON-serialized into authenticated `{t:"snapshot_chunk",version,epoch,count,index,data}` frames. Parts are ordered, bounded and reassembled before applying a revision; maximum assembly is 8 MiB. Individual signed frames stay below the relay's 1 MiB limit. Receive/send/socket queues are bounded; congestion closes the connection for full recovery rather than accumulating minutes of old state. Scoring commands are journalled before sending and ACKed after the authoritative match and receipt transaction commits. Transport ACKs do not measure viewer video latency. See STABILITY_REPORT.md for deployment and diagnostics.
+
 ### Pairing link (QR code)
 
 `https://<gateway>/?pair=1&room=ROOM#v=1&s=<base64url 32-byte secret>&e=<expiry ms>&n=<session name>`

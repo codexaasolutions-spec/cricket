@@ -30,10 +30,10 @@ export async function startServer(cfg: Config, tls: { key: string; cert: string 
     if (!originAllowed(req, cfg)) return deny(403, 'Forbidden');
     if (url.pathname === '/ws/ingest') {
       if (!ingestLimiter.allow(ip)) return deny(429, 'Too Many Requests');
-      ingestWss.handleUpgrade(req, socket, head, (ws) => { new IngestSession(ws, cfg, ip); });
+      ingestWss.handleUpgrade(req, socket, head, (ws) => { ingestWss.emit('connection', ws, req); new IngestSession(ws, cfg, ip); });
     } else if (url.pathname === '/ws/relay') {
       if (!relayLimiter.allow(ip)) return deny(429, 'Too Many Requests');
-      relayWss.handleUpgrade(req, socket, head, (ws) => relay.accept(ws, url.searchParams, ip));
+      relayWss.handleUpgrade(req, socket, head, (ws) => { relayWss.emit('connection', ws, req); relay.accept(ws, url.searchParams, ip); });
     } else deny(404, 'Not Found');
   });
 

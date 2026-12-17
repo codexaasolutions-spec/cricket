@@ -1,0 +1,106 @@
+{
+  "label": "Real headless Chrome, synthetic camera, localhost RTMP receiver; no real phone/GPU measurement",
+  "windowSeconds": 35,
+  "before": {
+    "at": "2026-12-10T09:33:39.237Z",
+    "matchId": "demo",
+    "score": "36-0",
+    "state": {
+      "cameraOn": true,
+      "streamState": "LIVE",
+      "streamMessage": null,
+      "bitrateKbps": 0,
+      "targetKbps": 900,
+      "droppedFrames": 0,
+      "queuedKb": 0,
+      "uplinkBacklogKb": 0,
+      "reconnects": 0,
+      "fps": 25.120578778130348,
+      "audioDb": -90,
+      "hasAudio": true,
+      "recording": false,
+      "recordingWarning": null,
+      "health": {
+        "batteryPercent": 90,
+        "charging": true,
+        "pressure": "nominal",
+        "overloaded": false,
+        "freeStorageMb": 10240,
+        "online": true,
+        "connectionType": "3g",
+        "downlinkMbps": 1.25
+      },
+      "liveSinceMs": 1796895215614,
+      "error": null,
+      "zoomRatio": 1,
+      "minZoom": 1,
+      "maxZoom": 1,
+      "torchAvailable": false,
+      "exposure": null,
+      "focusSupported": false
+    },
+    "output": {
+      "width": 854,
+      "height": 480
+    },
+    "graphics": {
+      "rasterizations": 10,
+      "cacheHits": 219,
+      "lastRenderMs": 1.199999999254942,
+      "version": 5
+    }
+  },
+  "after": {
+    "at": "2026-12-10T09:34:14.247Z",
+    "matchId": "demo",
+    "score": "36-0",
+    "state": {
+      "cameraOn": true,
+      "streamState": "LIVE",
+      "streamMessage": null,
+      "bitrateKbps": 660,
+      "targetKbps": 900,
+      "droppedFrames": 0,
+      "queuedKb": 0,
+      "uplinkBacklogKb": 0,
+      "reconnects": 0,
+      "fps": 25.133205991751602,
+      "audioDb": -0.2251393419585748,
+      "hasAudio": true,
+      "recording": false,
+      "recordingWarning": null,
+      "health": {
+        "batteryPercent": 90,
+        "charging": true,
+        "pressure": "nominal",
+        "overloaded": false,
+        "freeStorageMb": 10240,
+        "online": true,
+        "connectionType": "3g",
+        "downlinkMbps": 1.25
+      },
+      "liveSinceMs": 1796895215614,
+      "error": null,
+      "zoomRatio": 1,
+      "minZoom": 1,
+      "maxZoom": 1,
+      "torchAvailable": false,
+      "exposure": null,
+      "focusSupported": false
+    },
+    "output": {
+      "width": 854,
+      "height": 480
+    },
+    "graphics": {
+      "rasterizations": 104,
+      "cacheHits": 1000,
+      "lastRenderMs": 1.5,
+      "version": 5
+    }
+  },
+  "rendererTaskSeconds": 1.453042,
+  "heapBeforeBytes": 10963196,
+  "heapAfterBytes": 7212348,
+  "at": "2026-12-10T09:34:14.247Z"
+}

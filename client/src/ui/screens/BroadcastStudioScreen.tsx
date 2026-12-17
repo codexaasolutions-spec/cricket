@@ -1,5 +1,5 @@
 /* Port of BroadcastStudioScreen.kt: camera preview with graphics, live controls, readiness, pairing, graphics, clips, AI. */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { useI18n, useT, type StringKey, type T } from '../../i18n';
 import { wt } from '../../i18n/web';
@@ -50,9 +50,14 @@ function Studio({ lm }: { lm: LiveMatch }) {
 
   const engineRef = useRef<BroadcastEngine | null>(null);
   const aiRef = useRef<AiAssistant | null>(null);
+  const startGeneration = useRef(0);
+  const startInProgress = useRef(false);
+  const mounted = useRef(true);
 
   const start = useCallback(async () => {
-    if (engineRef.current) return;
+    if (engineRef.current || startInProgress.current) return;
+    startInProgress.current = true;
+    const generation = startGeneration.current;
     setStarting(true);
     setStartError(null);
     const prefs = s.settings.stream.value;
@@ -63,12 +68,13 @@ function Studio({ lm }: { lm: LiveMatch }) {
     try {
       await e.startCamera();
       await loadImages(s, lm, e);
+      if (generation !== startGeneration.current) { await e.release(); assistant?.release(); return; }
       engineRef.current = e; aiRef.current = assistant;
       setEngine(e); setAi(assistant);
     } catch (err) {
-      setStartError(`${t('perm_title')}: ${cameraError(err)}`);
+      if (generation === startGeneration.current) setStartError(`${t('perm_title')}: ${cameraError(err)}`);
       await e.release(); assistant?.release();
-    } finally { setStarting(false); }
+    } finally { startInProgress.current = false; if (mounted.current) setStarting(false); }
   }, [lm, s, t]);
 
   // Auto-start when permission was already granted earlier (no prompt needed).
@@ -84,7 +90,10 @@ function Studio({ lm }: { lm: LiveMatch }) {
   }, [start]);
 
   // Release the camera when leaving the studio.
-  useEffect(() => () => { void engineRef.current?.release(); aiRef.current?.release(); engineRef.current = null; aiRef.current = null; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; startGeneration.current++; void engineRef.current?.release(); aiRef.current?.release(); engineRef.current = null; aiRef.current = null; };
+  }, []);
 
   // Mark scoring highlights for clip cutting.
   useEffect(() => {
@@ -151,6 +160,7 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
   const [torch, setTorch] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const editBalls = useCallback(() => nav.navigate(`${Routes.MATCH}/${lm.matchId}`), [nav, lm.matchId]);
   const sourceRef = useRef<HTMLVideoElement>(null);
   const [sourceVisible, setSourceVisible] = useState(false);
   useEffect(() => {
@@ -224,6 +234,7 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
         <button className="btn btn-outline" onClick={() => setDialog('pair')}>{t('pair_scorer')}</button>
         <button className="btn btn-outline" onClick={() => setShowScoring(!showScoring)}>{showScoring ? t('hide_scoring') : t('show_scoring')}</button>
         <button className="btn btn-outline" onClick={() => setDialog('clips')}>{t('clips')}</button>
+        <button className="btn btn-outline" onClick={() => downloadBlob(new Blob([JSON.stringify(engine.diagnostics(), null, 2)], { type: 'application/json' }), 'pocket-cricket-diagnostics.json')}>{t('download_diagnostics')}</button>
         <button className="btn btn-outline" onClick={() => void fullscreen()}>{wt(t, 'fullscreen')}</button>
         <button className="btn btn-text" disabled={isLive || status.recording} title={isLive ? wt(t, 'settings_locked_live') : undefined}
           onClick={async () => { await onLeaveForSettings(); }}>{t('settings')}</button>
@@ -243,12 +254,7 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
       )}
       {suggestion && ai && <SuggestionPanel lm={lm} ai={ai} sug={suggestion} />}
       {showScoring && (
-        <ScorePad state={state} compact haptics={haptics}
-          submit={(e) => { const r = lm.submit(e); return r.kind === 'Rejected' ? r.reason : null; }}
-          validate={(e) => lm.engine.wouldAccept(e)}
-          undo={() => lm.undo()}
-          lastEventLabel={describeForUndo(state, lm.engine.lastUserEvent())}
-          onEditBalls={() => nav.navigate(`${Routes.MATCH}/${lm.matchId}`)} />
+        <StudioScoring lm={lm} haptics={haptics} onEditBalls={editBalls} />
       )}
     </div>
   );
@@ -299,6 +305,14 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
     </div>
   );
 }
+
+const StudioScoring = memo(function StudioScoring({ lm, haptics, onEditBalls }: { lm: LiveMatch; haptics: boolean; onEditBalls: () => void }) {
+  const state = useObservable(lm.state);
+  return <ScorePad state={state} compact haptics={haptics}
+    submit={(event) => { const result = lm.submit(event); return result.kind === 'Rejected' ? result.reason : null; }}
+    validate={(event) => lm.engine.wouldAccept(event)} undo={() => lm.undo()}
+    lastEventLabel={describeForUndo(state, lm.engine.lastUserEvent())} onEditBalls={onEditBalls} />;
+});
 
 function StatusStrip({ status, muted }: { status: EngineStatus; muted: boolean }) {
   const t = useT();

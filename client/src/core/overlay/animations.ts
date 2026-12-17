@@ -10,6 +10,7 @@ import { leagueEvent } from './league';
 /** One queued event graphic. */
 export class EventAnimation {
   startedAt = -1;
+  queuedAt = 0;
   constructor(readonly type: HighlightType, readonly headline: string, readonly detail: string, readonly settings: AnimationSettings, readonly seed: number) {}
   progress(now: number): number { return this.startedAt < 0 ? 0 : (now - this.startedAt) / this.settings.durationMs; }
 }
@@ -47,8 +48,7 @@ export const Animations = {
     const c = x.c;
     const scale = x.s.animationScale;
     c.save();
-    c.multiplyAlpha(x.s.opacity);
-    if (scale !== 1) c.scale(scale, scale, x.w / 2, x.h * 0.55);
+    if (scale !== 1) c.scale(scale, scale, x.w / 2, x.h * 0.47);
     applyMotion(x, a.settings.enter, enter, true);
     applyMotion(x, a.settings.exit, exit, false);
     if (x.t.id === 'broadcast_navy') broadcastEvent(x, a, col, p);
@@ -81,8 +81,8 @@ function applyMotion(x: Ctx, m: Motion, k: number, entering: boolean) {
     case 'SLIDE': c.translate(entering ? -(1 - k) * x.w : k * x.w, 0); break;
     case 'WIPE': { const half = (x.w / 2) * shown; c.clipRect(x.w / 2 - half, 0, x.w / 2 + half, x.h); break; }
     case 'ZOOM': {
-      const sc = entering ? 0.35 + 0.65 * Math.max(0, Ease.outBack(k)) : 1 + 0.25 * k;
-      c.scale(sc, sc, x.w / 2, x.h * 0.55);
+      const sc = entering ? 0.85 + 0.15 * Ease.outCubic(k) : 1;
+      c.scale(sc, sc, x.w / 2, x.h * 0.47);
       c.multiplyAlpha(Ease.clamp01(shown * 1.6));
       break;
     }
@@ -113,7 +113,7 @@ function band(x: Ctx, a: EventAnimation, col: number, p: number) {
   c.fillRect(0, bottom - 6, w, bottom, Colors.withAlpha(onCol, 0.5));
   if (a.type === 'SIX') bursts(x, a.seed, w / 2, cy, bh, p, onCol);
   else if (a.type === 'WICKET' || a.type === 'HAT_TRICK') stumps(x, w / 2 - c.measureText(a.headline, x.ts(170), 'BLACK') / 2 - 130, cy + 14, bh * 0.5, onCol, p);
-  const pulse = 1 + 0.03 * Math.sin(p * 18);
+  const pulse = 1;
   const headSize = a.headline.length > 10 ? 120 : big ? 130 : 170;
   c.save();
   c.scale(pulse, pulse, w / 2, cy);
@@ -128,7 +128,7 @@ function band(x: Ctx, a: EventAnimation, col: number, p: number) {
   }
 }
 
-function pill(x: Ctx, a: EventAnimation, col: number, p: number) {
+function pill(x: Ctx, a: EventAnimation, col: number, _p: number) {
   const { c, w, h } = x;
   const label = a.headline;
   const size = 72;
@@ -138,7 +138,7 @@ function pill(x: Ctx, a: EventAnimation, col: number, p: number) {
   const l = w / 2 - pw / 2;
   c.fillRoundRect(l + 6, cy - 62 + 8, l + pw + 6, cy + 62 + 8, 62, Colors.withAlpha(Colors.BLACK, 0.3));
   c.fillRoundRect(l, cy - 62, l + pw, cy + 62, 62, col);
-  const glow = 0.25 + 0.25 * Math.sin(p * 20);
+  const glow = 0.25;
   c.fillRoundRect(l + 8, cy - 54, l + pw - 8, cy - 20, 30, Colors.withAlpha(Colors.WHITE, glow * 0.4));
   c.drawText(label, w / 2, cy + size * 0.34, x.ts(size), Colors.onColor(col), 'BLACK', 'CENTER');
   if (a.detail.trim()) Text.fit(c, a.detail, w / 2, cy + 112, x.ts(32), Colors.WHITE, w * 0.8, 'BOLD', 'CENTER');

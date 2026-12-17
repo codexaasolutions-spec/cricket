@@ -1,0 +1,43 @@
+{
+  "label": "Actual localhost WebSocket gateway; generated valid wide-delivery commands through the real scoring engine; not mobile/WAN certification",
+  "secondsRequested": 90,
+  "elapsedMs": 106949.27219999999,
+  "commands": 450,
+  "mirroredRuns": 450,
+  "lost": 0,
+  "duplicatedEvents": 0,
+  "connections": 3,
+  "injectedDisconnects": 2,
+  "recoveryMs": [
+    561.5820000000022,
+    548.9003999999986
+  ],
+  "roundTripMs": 2,
+  "ackMs": {
+    "p50": 3.728799999997136,
+    "p95": 4.669099999999162,
+    "max": 60.422200000000885
+  },
+  "cpuMs": 3312,
+  "heapSamplesBytes": [
+    21405584,
+    21433080,
+    20289056,
+    21394960,
+    21022832,
+    21494680,
+    22529248,
+    22185976,
+    23067688,
+    21818160,
+    21996520,
+    24450520,
+    23878576,
+    22725264,
+    23402760,
+    26002624,
+    23171696,
+    22612496
+  ],
+  "at": "2026-12-10T09:13:09.548Z"
+}

@@ -15,6 +15,8 @@ export interface Ack { commandId: string; status: AckStatus; reason: string | nu
 export const ack = (commandId: string, status: AckStatus, reason: string | null = null): Ack => ({ commandId, status, reason });
 
 export class ProtocolError extends Error {}
+/** Transient storage failure: retain the command and retry instead of acknowledging rejection. */
+export class RetryableCommandError extends Error {}
 
 /** Bidirectional text-message channel. */
 export interface Pipe {
@@ -24,7 +26,8 @@ export interface Pipe {
   onClose: ((reason: string) => void) | null;
 }
 
-export const MAX_FRAME = 4 * 1024 * 1024;
+export const MAX_FRAME = 1024 * 1024;
+const MAX_QUEUED_BYTES = 8 * MAX_FRAME;
 
 export class FrameConnection {
   sessionKey: Uint8Array | null = null;
@@ -34,12 +37,15 @@ export class FrameConnection {
   private waiters: { resolve: (s: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> | null }[] = [];
   private closedReason: string | null = null;
   private sendChain: Promise<void> = Promise.resolve();
+  private queuedBytes = 0;
+  private sendingBytes = 0;
 
   constructor(private readonly pipe: Pipe) {
     pipe.onMessage = (text) => {
-      if (text.length > MAX_FRAME) { this.close('Frame too large'); return; }
+      const bytes = new TextEncoder().encode(text).length;
+      if (bytes > MAX_FRAME || this.queuedBytes + bytes > MAX_QUEUED_BYTES) { this.close('Receive queue exceeded; reconnect to resync'); return; }
       const w = this.waiters.shift();
-      if (w) { if (w.timer) clearTimeout(w.timer); w.resolve(text); } else this.queue.push(text);
+      if (w) { if (w.timer) clearTimeout(w.timer); w.resolve(text); } else { this.queue.push(text); this.queuedBytes += bytes; }
     };
     pipe.onClose = (reason) => this.markClosed(reason || 'Connection closed');
   }
@@ -54,7 +60,7 @@ export class FrameConnection {
 
   private readFrame(timeoutMs: number): Promise<string> {
     const q = this.queue.shift();
-    if (q !== undefined) return Promise.resolve(q);
+    if (q !== undefined) { this.queuedBytes -= new TextEncoder().encode(q).length; return Promise.resolve(q); }
     if (this.closedReason != null) return Promise.reject(new ProtocolError(this.closedReason));
     return new Promise((resolve, reject) => {
       const w = { resolve, reject, timer: null as ReturnType<typeof setTimeout> | null };
@@ -102,11 +108,15 @@ export class FrameConnection {
   private signedSend(key: Uint8Array, o: Json): Promise<void> {
     const seq = ++this.sendSeq;
     const body = JSON.stringify(o);
+    const bytes = new TextEncoder().encode(body).length;
+    if (this.sendingBytes + bytes > MAX_QUEUED_BYTES) { this.close('Send queue exceeded; reconnect to resync'); return Promise.reject(new ProtocolError('Send queue exceeded')); }
+    this.sendingBytes += bytes;
     const p = this.sendChain.then(async () => {
       const mac = await hmacB64(key, `${seq}|${body}`);
       this.writeFrame(JSON.stringify({ seq, mac, body }));
     });
     this.sendChain = p.catch(() => undefined);
+    void p.finally(() => { this.sendingBytes -= bytes; }).catch(() => undefined);
     return p;
   }
 
@@ -115,11 +125,11 @@ export class FrameConnection {
     if (!key) throw new ProtocolError('Not authenticated');
     const env = parseObj(await this.readFrame(timeoutMs));
     const seq = env.seq, body = env.body, mac = env.mac;
-    if (typeof seq !== 'number' || typeof body !== 'string' || typeof mac !== 'string') throw new ProtocolError('Bad frame');
+    if (!Number.isSafeInteger(seq) || (seq as number) < 1 || typeof body !== 'string' || typeof mac !== 'string') throw new ProtocolError('Bad frame');
     const expected = await hmacB64(key, `${seq}|${body}`);
     if (!equalsConstantTime(expected, mac)) throw new ProtocolError('Bad frame signature');
-    if (seq <= this.recvSeq) throw new ProtocolError('Replayed frame');
-    this.recvSeq = seq;
+    if ((seq as number) !== this.recvSeq + 1) throw new ProtocolError('Replayed or out-of-order frame');
+    this.recvSeq = seq as number;
     return parseObj(body);
   }
 
@@ -168,17 +178,25 @@ export const Msg = {
  */
 export class BufferedPipe implements Pipe {
   private pending: string[] = [];
+  private pendingBytes = 0;
   private pendingClose: string | null = null;
   private _onMessage: ((text: string) => void) | null = null;
   private _onClose: ((reason: string) => void) | null = null;
   constructor(public send: (text: string) => void, public close: (reason?: string) => void) {}
   get onMessage() { return this._onMessage; }
-  set onMessage(f) { this._onMessage = f; if (f) for (const m of this.pending.splice(0)) f(m); if (f && this.pendingClose != null && this._onClose) this.flushClose(); }
+  set onMessage(f) { this._onMessage = f; if (f) { this.pendingBytes = 0; for (const m of this.pending.splice(0)) f(m); } if (f && this.pendingClose != null && this._onClose) this.flushClose(); }
   get onClose() { return this._onClose; }
   set onClose(f) { this._onClose = f; if (f && this.pendingClose != null && this.pending.length === 0) this.flushClose(); }
   private flushClose() { const r = this.pendingClose!; this.pendingClose = null; this._onClose?.(r); }
   /** Called by the transport. */
-  deliver(text: string) { if (this._onMessage) this._onMessage(text); else this.pending.push(text); }
+  deliver(text: string) {
+    if (this._onMessage) this._onMessage(text);
+    else {
+      const bytes = new TextEncoder().encode(text).length;
+      if (this.pendingBytes + bytes > MAX_QUEUED_BYTES) { this.pending = []; this.pendingBytes = 0; this.pendingClose = 'Receive queue exceeded'; this.close('Receive queue exceeded'); return; }
+      this.pending.push(text); this.pendingBytes += bytes;
+    }
+  }
   deliverClose(reason: string) {
     if (this._onClose && this.pending.length === 0) this._onClose(reason); else this.pendingClose = reason;
   }

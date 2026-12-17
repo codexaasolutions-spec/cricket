@@ -1,6 +1,11 @@
 // English + Urdu strings (originally converted from the Android app's strings.xml). Edit both `en` and `ur` here.
 /* eslint-disable */
 export const en = {
+ "download_diagnostics": "Download diagnostics",
+ "sync_version": "Synced version",
+ "sync_last": "Last update",
+ "sync_reconnects": "Reconnects",
+ "sync_stale": "Waiting for a healthy scoring link",
  "card_innings_analysis": "Innings analysis",
  "card_information": "Information / sponsor",
  "lower_third_title": "Lower third heading",
@@ -474,6 +479,11 @@ export const en = {
 export type StringKey = keyof typeof en;
 
 export const ur: Partial<Record<StringKey, string>> = {
+ "download_diagnostics": "تشخیصی معلومات ڈاؤن لوڈ کریں",
+ "sync_version": "ہم آہنگ ورژن",
+ "sync_last": "آخری اپ ڈیٹ",
+ "sync_reconnects": "دوبارہ رابطے",
+ "sync_stale": "اسکورنگ کے رابطے کا انتظار",
  "card_innings_analysis": "اننگز کا تجزیہ",
  "card_information": "معلومات / اسپانسر",
  "lower_third_title": "گرافک کی سرخی",

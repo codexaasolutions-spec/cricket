@@ -4,6 +4,8 @@
  * commands with unique ids. The camera phone remains the single source of truth.
  */
 import { MatchCommandHandler, SyncController, connectControllerPipe, CommandKind, type ConnectionState, type PairingInfo } from '../core/sync';
+import type { OutboxStorage, SyncDiagnostics } from '../core/sync/controller';
+import type { Command } from '../core/sync/protocol';
 import { MatchEngine, decodeMatch, encodeEvent, type MatchEvent, type MatchState } from '../core/scoring';
 import type { CardType } from '../core/overlay';
 import { Observable } from '../data/settings';
@@ -14,11 +16,12 @@ export class ControllerSession {
   readonly state = new Observable<MatchState | null>(null);
   readonly pending = new Observable(0);
   readonly latency = new Observable(-1);
+  readonly diagnostics = new Observable<SyncDiagnostics | null>(null);
   private messageSubs = new Set<(m: string) => void>();
   mirror: MatchEngine | null = null;
   private client: SyncController;
 
-  constructor(readonly info: PairingInfo, gatewayBase: string, deviceId: string, deviceName: string) {
+  constructor(readonly info: PairingInfo, gatewayBase: string, deviceId: string, deviceName: string, storage?: OutboxStorage) {
     this.client = new SyncController(info, deviceId, deviceName, () => connectControllerPipe(gatewayBase, info.room), {
       onState: (state, detail) => { this.connection.set({ state, detail }); this.refreshPending(); },
       onAck: (ack) => {
@@ -31,15 +34,21 @@ export class ControllerSession {
           const e = new MatchEngine(config, events);
           this.mirror = e;
           this.state.set(e.state);
-        } catch { this.emit('Could not read match from camera phone'); }
+        } catch (error) { this.emit('Could not read match from camera phone; reconnecting'); throw error; }
       },
       onLatency: (ms) => this.latency.set(ms),
-    });
+      onPending: (count) => this.pending.set(count),
+      onDiagnostics: (data) => this.diagnostics.set(data),
+    }, 6000, storage);
   }
 
   onMessage(f: (m: string) => void): () => void { this.messageSubs.add(f); return () => { this.messageSubs.delete(f); }; }
   private emit(m: string) { for (const f of this.messageSubs) f(m); }
   private refreshPending() { this.pending.set(this.client.pendingCount); }
+  private send(command: Command) {
+    try { this.client.send(command); } catch (error) { this.emit((error as Error).message); }
+    this.refreshPending();
+  }
 
   start() { this.client.start(); }
   stop() { this.client.stop(); }
@@ -51,22 +60,23 @@ export class ControllerSession {
       const why = this.mirror.wouldAccept(event);
       if (why) return why;
     }
-    this.client.send(MatchCommandHandler.eventCommand(uuid(), event));
+    try { this.client.send(MatchCommandHandler.eventCommand(uuid(), event)); }
+    catch (error) { return (error as Error).message; }
     this.refreshPending();
     return null;
   }
 
   undo() {
-    this.client.send(MatchCommandHandler.undoCommand(uuid(), this.mirror?.lastEvent()?.id ?? null));
+    this.send(MatchCommandHandler.undoCommand(uuid(), this.mirror?.lastEvent()?.id ?? null));
     this.refreshPending();
   }
 
   replace(targetId: string, event: MatchEvent) {
-    this.client.send({ id: uuid(), kind: CommandKind.REPLACE, payload: { targetId, event: encodeEvent(event) } });
+    this.send({ id: uuid(), kind: CommandKind.REPLACE, payload: { targetId, event: encodeEvent(event) } });
     this.refreshPending();
   }
 
-  showCard(type: CardType) { this.client.send(MatchCommandHandler.graphicsCommand(uuid(), 'show_card', type)); }
-  hideCard() { this.client.send(MatchCommandHandler.graphicsCommand(uuid(), 'hide_card')); }
-  toggleScorebar() { this.client.send(MatchCommandHandler.graphicsCommand(uuid(), 'toggle_scorebar')); }
+  showCard(type: CardType) { this.send(MatchCommandHandler.graphicsCommand(uuid(), 'show_card', type)); }
+  hideCard() { this.send(MatchCommandHandler.graphicsCommand(uuid(), 'hide_card')); }
+  toggleScorebar() { this.send(MatchCommandHandler.graphicsCommand(uuid(), 'toggle_scorebar')); }
 }

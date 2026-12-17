@@ -6,6 +6,8 @@ Windows, macOS and Linux, and scoring works offline.
 
 This is the complete application.
 
+Performance/stability overhaul: [audit and original architecture](docs/STABILITY_AUDIT.md), [implementation, measurements and deployment report](docs/STABILITY_REPORT.md), and [raw performance evidence](docs/performance/). New scoring journals and durable command receipts preserve updates across reconnects and refreshes; update both phones between broadcasts.
+
 **Players are optional.** A team saved without players (or with "Score only" switched on in the match wizard) plays
 as a score-only side. The app picks who bats and bowls for it, and the broadcast shows only the team names and the
 score. When players are added, the striker, non-striker, bowler and player cards are shown as usual. Teams, players

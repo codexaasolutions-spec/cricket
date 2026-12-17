@@ -1,0 +1,27 @@
+{
+  "label": "Local in-memory HMAC transport; real MatchEngine; 400 historical notes + 100 wide deliveries; synthetic render, not a phone/WAN measurement",
+  "commands": 100,
+  "deliveredRuns": 100,
+  "signedHostBytes": 46757,
+  "snapshots": 100,
+  "ackMs": {
+    "p50": 6.251099999999951,
+    "p95": 9.975300000000061,
+    "max": 21.34979999999996
+  },
+  "mirrorMs": {
+    "p50": 5.661000000000058,
+    "p95": 8.500300000000152,
+    "max": 18.978299999999763
+  },
+  "renderMs": {
+    "p50": 0.025900000000547152,
+    "p95": 0.05870000000049913
+  },
+  "rasterizations": 1,
+  "cacheHits": 299,
+  "elapsedMs": 2111.2706,
+  "cpuMs": 906,
+  "heapDeltaBytes": -593376,
+  "at": "2026-12-17T10:45:48.425Z"
+}

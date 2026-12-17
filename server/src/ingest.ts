@@ -120,6 +120,7 @@ export class IngestSession {
   private newSegment(m: Record<string, unknown>) {
     if (!this.started || this.stopping) return;
     if (typeof m.videoBitrate === 'number') this.params.videoBitrate = clampInt(m.videoBitrate, 300_000, 8_000_000, this.params.videoBitrate);
+    log.info('encoder segment restart', { videoBitrate: this.params.videoBitrate });
     this.killEncoder();
     this.spawnEncoder();
     this.awaitingSegment = false;
@@ -147,7 +148,7 @@ export class IngestSession {
     const p = this.params;
     const gop = p.fps * 2;
     const vb = p.videoBitrate;
-    const args = ['-hide_banner', '-loglevel', 'error', '-stats', '-stats_period', '1',
+    const args = ['-hide_banner', '-loglevel', 'warning', '-stats', '-stats_period', '1',
       '-fflags', '+genpts', '-analyzeduration', '3000000', '-probesize', '3000000', '-thread_queue_size', '1024', '-i', 'pipe:0'];
     if (!p.hasAudio) args.push('-f', 'lavfi', '-i', `anullsrc=r=44100:cl=${p.audioChannels === 2 ? 'stereo' : 'mono'}`);
     args.push('-map', '0:v:0', '-map', p.hasAudio ? '0:a:0' : '1:a:0');
@@ -155,10 +156,11 @@ export class IngestSession {
     args.push('-c:v', enc);
     if (enc === 'libx264') args.push('-preset', this.cfg.x264Preset, '-tune', 'zerolatency', '-profile:v', 'main');
     args.push('-pix_fmt', 'yuv420p',
-      '-vf', `scale=${p.width}:${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
+      '-vf', `setpts=PTS-STARTPTS,scale=${p.width}:${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
       '-r', String(p.fps), '-fps_mode', 'cfr', '-g', String(gop), '-keyint_min', String(gop), '-sc_threshold', '0',
       '-b:v', String(vb), '-maxrate', String(vb), '-bufsize', String(vb * 2),
-      '-c:a', 'aac', '-b:a', String(p.audioBitrate), '-ar', '44100', '-ac', String(p.audioChannels),
+      '-c:a', 'aac', '-af', 'aresample=async=1:first_pts=0', '-b:a', String(p.audioBitrate), '-ar', '44100', '-ac', String(p.audioChannels),
+      '-avoid_negative_ts', 'make_zero', '-max_interleave_delta', '1000000',
       '-f', 'flv', '-flvflags', 'no_duration_filesize', 'pipe:1');
     if (!p.hasAudio) args.splice(args.indexOf('-f', args.indexOf('-ac')), 0, '-shortest');
     return args;
@@ -195,7 +197,7 @@ export class IngestSession {
       const now = Date.now();
       this.encoderDeaths = this.encoderDeaths.filter((t) => now - t < 60_000);
       this.encoderDeaths.push(now);
-      const detail = this.lastStderr.slice(-3).join(' | ');
+      const detail = this.lastStderr.slice(-10).join(' | ');
       log.warn('encoder exited', { code, signal, detail });
       if (this.encoderDeaths.length > 5) { this.fail(`The video encoder keeps failing: ${friendlyEncoderError(detail)}`); return; }
       // The next input must start with a fresh container header.

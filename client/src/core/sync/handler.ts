@@ -7,6 +7,8 @@ import { CommandKind, ack, type Ack, type Command, type Json } from './protocol'
 import type { CommandHandler } from './host';
 
 export class MatchCommandHandler implements CommandHandler {
+  private cachedState: unknown = null;
+  private cachedSnapshot = '';
   constructor(
     private readonly engineProvider: () => MatchEngine,
     private readonly onApplied: (engine: MatchEngine) => void = () => undefined,
@@ -27,7 +29,7 @@ export class MatchCommandHandler implements CommandHandler {
         // Undo only if the controller is undoing what it last saw.
         const expectedLast = typeof p.lastEventId === 'string' ? p.lastEventId : null;
         const actualLast = engine.lastEvent()?.id ?? null;
-        if (expectedLast != null && expectedLast !== actualLast) return ack(command.id, 'REJECTED', 'Score changed on the camera phone; refresh and try again');
+        if (expectedLast !== actualLast) return ack(command.id, 'REJECTED', 'Score changed on the camera phone; refresh and try again');
         if (engine.undo() != null) { this.onApplied(engine); return ack(command.id, 'APPLIED'); }
         return ack(command.id, 'REJECTED', 'Nothing to undo');
       }
@@ -47,7 +49,11 @@ export class MatchCommandHandler implements CommandHandler {
 
   snapshot(): string {
     const e = this.engineProvider();
-    return encodeMatch(e.config, e.getEvents());
+    if (e.state !== this.cachedState) {
+      this.cachedState = e.state;
+      this.cachedSnapshot = encodeMatch(e.config, e.getEvents());
+    }
+    return this.cachedSnapshot;
   }
 
   static eventCommand(id: string, event: MatchEvent): Command {

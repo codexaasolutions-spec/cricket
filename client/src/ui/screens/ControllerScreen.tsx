@@ -1,5 +1,5 @@
 /* Port of ControllerScreen.kt: the second (scoring) phone. Pairs by QR scan, pairing link or room + code, then scores remotely. */
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { useT } from '../../i18n';
 import { wt } from '../../i18n/web';
@@ -45,13 +45,22 @@ export function ControllerScreen() {
   const [session, setSession] = useState<ControllerSession | null>(null);
   const [stored, setStored] = useState<StoredController | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const sessionRef = useRef<ControllerSession | null>(null);
+  const connectGeneration = useRef(0);
   useWakeLock(true);
 
   const connect = async (info: PairingInfo, st: StoredController) => {
+    const generation = ++connectGeneration.current;
     const next: StoredController = { deviceId: st.deviceId, info: { room: info.room, secret: toB64(info.secret), keyKind: info.keyKind, expiresAtMillis: info.expiresAtMillis, sessionName: info.sessionName } };
     await s.secure.put(SecureStore.CONTROLLER, JSON.stringify(next));
+    if (generation !== connectGeneration.current) return;
     setStored(next);
-    const sess = new ControllerSession(info, s.gateway(), st.deviceId, deviceName());
+    const journal = `scorer_outbox:${info.room}:${st.deviceId}`;
+    const sess = new ControllerSession(info, s.gateway(), st.deviceId, deviceName(), {
+      load: async () => { const value = await s.secure.get(journal); return value ? JSON.parse(value) : []; },
+      save: async (commands) => s.secure.put(journal, commands.length ? JSON.stringify(commands) : null),
+    });
+    sessionRef.current?.stop(); sessionRef.current = sess;
     sess.start();
     setSession(sess);
   };
@@ -75,7 +84,7 @@ export function ControllerScreen() {
         try { await connect({ room: i.room, secret: fromB64(i.secret), keyKind: i.keyKind, expiresAtMillis: i.expiresAtMillis, sessionName: i.sessionName }, st); } catch { /* show connect panel */ }
       }
     })();
-    return () => { alive = false; };
+    return () => { alive = false; connectGeneration.current++; sessionRef.current?.stop(); sessionRef.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => session?.stop(), [session]);
@@ -97,6 +106,7 @@ function ControllerLive({ session, onDisconnect }: { session: ControllerSession;
   const state = useObservable(session.state);
   const pending = useObservable(session.pending);
   const latency = useObservable(session.latency);
+  const diagnostics = useObservable(session.diagnostics);
   const haptics = useObservable(s.settings.app).haptics;
   const [toast, showToast] = useToast();
   useEffect(() => session.onMessage(showToast), [session, showToast]);
@@ -113,17 +123,15 @@ function ControllerLive({ session, onDisconnect }: { session: ControllerSession;
         {latency >= 0 && <span className="num text-muted">{latency} ms</span>}
         {pending > 0 && <span className="text-signal">{t('pending_n', pending)}</span>}
       </div>
+      {diagnostics && <div className="mb-3 text-[12px] text-muted" role="status">
+        {t('sync_version')}: {diagnostics.version < 0 ? '—' : diagnostics.version} · {t('sync_last')}: {diagnostics.lastSnapshotAt ? new Date(diagnostics.lastSnapshotAt).toLocaleTimeString() : '—'} · {t('sync_reconnects')}: {diagnostics.reconnects}
+        {diagnostics.stale && <span className="ms-2 text-signal">{t('sync_stale')}</span>}
+        {diagnostics.storageError && <p className="text-wicket" role="alert">{diagnostics.storageError}</p>}
+      </div>}
       {conn.state === 'AUTH_FAILED' && conn.detail && <p className="text-wicket">{conn.detail}</p>}
       {conn.state === 'DISCONNECTED' && conn.detail && <p className="text-[13px] text-muted">{conn.detail}</p>}
       {!state ? <p className="p-4 text-muted">{t('waiting_for_match')}</p> : <>
-        <ScoreHeader state={state} />
-        <div className="h-2" />
-        <ScorePad state={state} haptics={haptics}
-          submit={(e) => session.submit(e)}
-          validate={(e) => session.mirror?.wouldAccept(e) ?? null}
-          undo={() => session.undo()}
-          lastEventLabel={describeForUndo(state, session.mirror?.lastUserEvent() ?? null)}
-          onEditBalls={() => undefined} />
+        <ControllerScoring session={session} haptics={haptics} />
         <SectionLabel>{t('graphics')}</SectionLabel>
         <div className="scroll-x flex gap-1.5">
           {cardsFor(state.config).map((c) => <button key={c} className="btn btn-outline !min-h-9 shrink-0 !px-3 text-[13px]" onClick={() => session.showCard(c)}>{cardLabel(t, c)}</button>)}
@@ -138,6 +146,17 @@ function ControllerLive({ session, onDisconnect }: { session: ControllerSession;
     </ScreenScaffold>
   );
 }
+
+/** Network diagnostics must not repeatedly replay score validation for an unchanged match. */
+const ControllerScoring = memo(function ControllerScoring({ session, haptics }: { session: ControllerSession; haptics: boolean }) {
+  const state = useObservable(session.state);
+  if (!state) return null;
+  return <><ScoreHeader state={state} /><div className="h-2" />
+    <ScorePad state={state} haptics={haptics} submit={(event) => session.submit(event)}
+      validate={(event) => session.mirror?.wouldAccept(event) ?? null} undo={() => session.undo()}
+      lastEventLabel={describeForUndo(state, session.mirror?.lastUserEvent() ?? null)} onEditBalls={() => undefined} />
+  </>;
+});
 
 function ConnectPanel({ error: initialError, onConnect }: { error: string | null; onConnect: (info: PairingInfo) => void }) {
   const t = useT();

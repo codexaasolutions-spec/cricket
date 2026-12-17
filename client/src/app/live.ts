@@ -8,6 +8,7 @@ import { MatchEngine, applyAutoEvents, type ApplyResult, type AuditEntry, type M
 import { OverlayComposer, type GraphicsSettings } from '../core/overlay';
 import type { Repository } from '../data/repository';
 import { Observable } from '../data/settings';
+import { RetryableCommandError, type Ack } from '../core/sync/protocol';
 
 export class LiveMatch {
   private _engine: MatchEngine;
@@ -16,6 +17,9 @@ export class LiveMatch {
   readonly composer: OverlayComposer;
   private messageSubs = new Set<(m: string) => void>();
   private persistedIds: string[];
+  private persistedEvents: MatchEvent[];
+  private remoteApplying = false;
+  private uncommittedReceipts = new Map<string, Ack>();
   private auditCount: number;
   private chain: Promise<void> = Promise.resolve();
   /** Persistence failures are surfaced, never swallowed silently. */
@@ -26,6 +30,7 @@ export class LiveMatch {
   constructor(config: MatchConfig, events: MatchEvent[], audit: AuditEntry[], private readonly repo: Repository, graphics: GraphicsSettings) {
     this._engine = new MatchEngine(config, events, audit);
     this.persistedIds = events.map((e) => e.id);
+    this.persistedEvents = [...events];
     this.auditCount = audit.length;
     // A match reopened while waiting for an automatic choice (score-only team) continues by itself.
     const auto = applyAutoEvents(this._engine);
@@ -84,21 +89,45 @@ export class LiveMatch {
       this.composer.showCard('MATCH_RESULT', performance.now() + 6000, 15_000);
     }
     this.onChanged?.(s);
-    this.persist();
+    if (!this.remoteApplying) this.persist();
+  }
+
+  /** Apply once and atomically persist both match changes and the command receipt before ACK. */
+  async remoteCommand(key: string, apply: () => Ack): Promise<Ack> {
+    try {
+      await this.flush();
+      const receipt = await this.repo.syncReceipt(this.matchId, key);
+      if (receipt) return { commandId: receipt.commandId.slice(receipt.commandId.indexOf('|') + 1), status: receipt.status === 'REJECTED' ? 'REJECTED' : 'DUPLICATE', reason: receipt.reason };
+      let result = this.uncommittedReceipts.get(key);
+      if (!result) {
+        if (this.uncommittedReceipts.size >= 512) throw new Error('Too many uncommitted commands; repair storage before scoring');
+        this.remoteApplying = true;
+        try { result = apply(); }
+        catch (error) { result = { commandId: key.slice(key.indexOf('|') + 1), status: 'REJECTED', reason: (error as Error).message || 'Invalid scoring command' }; }
+        finally { this.remoteApplying = false; }
+        this.uncommittedReceipts.set(key, result);
+      }
+      this.persist({ commandId: key, status: result.status, reason: result.reason });
+      await this.flush();
+      if (this.saveError.value) throw new Error(this.saveError.value);
+      this.uncommittedReceipts.delete(key);
+      return result;
+    } catch (error) { throw new RetryableCommandError(`Score could not be committed; command retained for retry: ${(error as Error).message}`); }
   }
 
   /** Resolves once everything changed so far is on disk. */
   flush(): Promise<void> { return this.chain; }
 
-  private persist() {
+  private persist(receipt?: { commandId: string; status: 'APPLIED' | 'DUPLICATE' | 'REJECTED'; reason: string | null }) {
     const events = this.engine.getEvents();
     const audit = this.engine.audit();
     const s = this.engine.state;
     this.chain = this.chain.then(async () => {
       const newAudit = audit.slice(this.auditCount);
       try {
-        await this.repo.persistMatch(this.matchId, events, this.persistedIds, newAudit, s);
+        await this.repo.persistMatch(this.matchId, events, this.persistedIds, newAudit, s, receipt, this.persistedEvents);
         this.persistedIds = events.map((e) => e.id);
+        this.persistedEvents = events;
         this.auditCount = audit.length;
         this.saveError.set(null);
       } catch (e) {

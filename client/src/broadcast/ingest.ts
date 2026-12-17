@@ -31,6 +31,8 @@ export class IngestClient {
   private clientReconnects = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastMessageAt = 0;
   state: StreamState = 'IDLE';
   lastStats: IngestStats | null = null;
   /** Bytes produced by the recorder but not yet sent to the gateway (phone uplink congestion). */
@@ -60,19 +62,28 @@ export class IngestClient {
     try { ws = new WebSocket(gatewayWs(this.base, '/ws/ingest')); } catch (e) { this.retry(`Streaming gateway not reachable (${(e as Error).message})`); return; }
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
+    this.connectTimer = setTimeout(() => { if (this.ws === ws) ws.close(4000, 'Streaming gateway handshake timed out'); }, 8000);
     this.accepted = false;
     ws.onopen = () => {
+      if (this.ws !== ws || this.stopped) { ws.close(); return; }
+      this.lastMessageAt = Date.now();
       const p = this.params;
       ws.send(JSON.stringify({ type: 'start', serverUrl: p.serverUrl, streamKey: p.streamKey, accessCode: p.accessCode ?? undefined, mimeType: this.mimeType,
         width: p.width, height: p.height, fps: p.fps, videoBitrate: p.videoBitrate, audioBitrate: p.audioBitrate, audioChannels: p.audioChannels, hasAudio: p.hasAudio }));
-      this.pingTimer = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping', at: Date.now() })); }, 5000);
+      this.pingTimer = setInterval(() => {
+        if (Date.now() - this.lastMessageAt > 15000) { ws.close(4000, 'Streaming gateway stopped responding'); return; }
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping', at: Date.now() }));
+      }, 5000);
     };
     ws.onmessage = (e) => {
+      if (this.ws !== ws || this.stopped) return;
+      this.lastMessageAt = Date.now();
       if (typeof e.data !== 'string') return;
       let m: { type?: string; state?: StreamState; message?: string | null; stats?: IngestStats; reason?: string; at?: number };
       try { m = JSON.parse(e.data); } catch { return; }
       switch (m.type) {
         case 'accepted':
+          if (this.connectTimer) clearTimeout(this.connectTimer); this.connectTimer = null;
           this.accepted = true;
           this.backoff = 1000;
           this.startRecorder();
@@ -96,6 +107,7 @@ export class IngestClient {
       }
     };
     ws.onclose = (e) => {
+      if (this.ws !== ws) return;
       this.cleanupSocket();
       if (this.stopped) return;
       this.retry(e.reason || (this.accepted ? 'Connection to the streaming gateway was lost' : 'Streaming gateway not reachable'));
@@ -113,6 +125,7 @@ export class IngestClient {
   }
 
   private cleanupSocket() {
+    if (this.connectTimer) clearTimeout(this.connectTimer); this.connectTimer = null;
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
     this.stopRecorder();

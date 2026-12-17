@@ -1,10 +1,10 @@
 # Data storage, schema and migration
 
-All match data stays on the device, in the browser's storage for the app's origin. Nothing is uploaded.
+Match data is stored on the device in the browser's storage for the app's origin. Two-phone mode sends authenticated match updates through the gateway to the paired phone; it is not a hosted match database.
 
 | Android | Web | Notes |
 |---|---|---|
-| Room database `pocket_cricket.db` v1 | IndexedDB database `pocket_cricket` v1 (`client/src/data/db.ts`) | Same tables, same JSON column formats |
+| Room database `pocket_cricket.db` v1 | IndexedDB database `pocket_cricket` v2 (`client/src/data/db.ts`) | Existing stores and JSON formats preserved; v2 adds atomic command receipts |
 | SharedPreferences `app_settings` | `localStorage` keys `pcbs.stream`, `pcbs.app`, `pcbs.graphics`, `pcbs.looks` | Sanitised on load and synced between tabs |
 | Keystore + encrypted SharedPreferences (`SecureStore`) | IndexedDB store `secure`: AES-256-GCM ciphertext, with a **non-extractable** WebCrypto key in the same store | The key bytes can never be read by script |
 | Files dir (logos, photos) | IndexedDB store `media` (Blobs) | Keys `logo:<teamId>`, `photo:<playerId>` |
@@ -14,6 +14,8 @@ The app calls `navigator.storage.persist()` so the browser does not evict data u
 Export backups regularly anyway, because uninstalling the browser or clearing site data deletes everything.
 
 ## Object stores
+
+Version 2 adds `sync_receipts`, keyed by `[matchId, commandId]` and indexed by `matchId`. An accepted remote command's receipt and event changes commit in the same IndexedDB transaction before its ACK. Receipt keys include the pairing room. They are not secret-bearing and are cleared when replacing/deleting/restoring a match. The scorer's pending FIFO journal is AES-GCM encrypted in the existing `secure` store under `scorer_outbox:<room>:<deviceId>` and is excluded from backups. Existing v1 data is upgraded without deleting or re-encoding old matches. Deploy between broadcasts: all old tabs must close for the schema upgrade.
 
 | Store | Key | Indexes | Value |
 |---|---|---|---|

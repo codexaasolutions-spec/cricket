@@ -159,7 +159,7 @@ function angled(x: Ctx) {
   c.drawText(d.batting.short, l + 85, top + 70, x.ts(44), Colors.onColor(team), 'BLACK', 'CENTER');
   x.slantRect(l + 165, top, l + 560, bottom, sl, t.scoreBg);
   c.drawText(d.scoreText, l + 215, top + 74, x.ts(64), t.scoreText, 'BLACK');
-  const sw = c.measureText(d.scoreText, x.ts(64), 'BLACK');
+  const sw = 190; // fixed score slot: overs must not jump when the total gains a digit
   x.text(d.overs, l + 230 + sw, top + 56, 32, t.scoreText, 140, 'BOLD');
   x.text(`OVERS (${d.maxOvers})`, l + 230 + sw, top + 84, 18, Colors.withAlpha(t.scoreText, 0.7), 160, 'BOLD');
   const bx = l + 590;
@@ -206,7 +206,7 @@ function glass(x: Ctx) {
   c.fillRect(l + rad, top, r - rad, top + 2, t.accent);
   x.text(`${d.batting.short}  v  ${d.bowling.short}`, l + 36, top + 38, 20, t.accent, 300, 'BOLD');
   c.drawText(d.scoreText, l + 36, top + 100, x.ts(58), t.text, 'BLACK');
-  const sw = c.measureText(d.scoreText, x.ts(58), 'BLACK');
+  const sw = 190;
   x.text(d.overs, l + 52 + sw, top + 100, 28, t.textMuted, 120, 'BOLD');
   const cols = [l + 370, l + 710, l + 1050];
   for (const cx of cols) c.fillRect(cx - 20, top + 22, cx - 19, bottom - 62, Colors.withAlpha(t.accent, 0.5));
@@ -353,7 +353,7 @@ function cornerBug(x: Ctx) {
   c.fillRoundRect(l + 10, top + 10, l + 120, top + 60, rad * 0.6, team);
   c.drawText(d.batting.short, l + 65, top + 46, x.ts(28), Colors.onColor(team), 'BLACK', 'CENTER');
   c.drawText(d.scoreText, l + 136, top + 50, x.ts(40), t.text, 'BLACK');
-  const sw = c.measureText(d.scoreText, x.ts(40), 'BLACK');
+  const sw = 130;
   x.text(`${d.overs} ov`, l + 150 + sw, top + 48, 24, t.textMuted, 120, 'BOLD');
   x.text(d.rrr != null ? `RRR ${d.rrr}` : `CRR ${d.crr}`, l + width - 16, top + 48, 22, t.highlight, 140, 'BOLD', 'RIGHT');
   let y = top + 104;

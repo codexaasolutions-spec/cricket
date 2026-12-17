@@ -163,8 +163,9 @@ export class Repository {
 
   async createMatch(config: MatchConfig, events: readonly MatchEvent[] = []): Promise<void> {
     const now = Date.now();
-    const tx = this.db.transaction(['matches', 'match_events'], 'readwrite');
+    const tx = this.db.transaction(['matches', 'match_events', 'sync_receipts'], 'readwrite');
     const old = await tx.objectStore('matches').get(config.id);
+    if (old) for (const key of await tx.objectStore('sync_receipts').index('matchId').getAllKeys(config.id)) await tx.objectStore('sync_receipts').delete(key);
     let status = 'NOT_STARTED';
     let result: string | null = null;
     if (events.length) {
@@ -205,26 +206,40 @@ export class Repository {
    * Persists only the difference between what is stored and the engine's event list, plus new audit
    * entries and the match status — atomically, so a crash mid-write never leaves a half-saved ball.
    */
-  async persistMatch(matchId: string, events: readonly MatchEvent[], storedIds: readonly string[], newAudit: readonly AuditEntry[], state: MatchState): Promise<void> {
-    const tx = this.db.transaction(['matches', 'match_events', 'audit'], 'readwrite');
+  async persistMatch(matchId: string, events: readonly MatchEvent[], storedIds: readonly string[], newAudit: readonly AuditEntry[], state: MatchState,
+    receipt?: { commandId: string; status: 'APPLIED' | 'DUPLICATE' | 'REJECTED'; reason: string | null }, storedEvents?: readonly MatchEvent[]): Promise<void> {
+    const tx = this.db.transaction(['matches', 'match_events', 'audit', 'sync_receipts'], 'readwrite');
     const es = tx.objectStore('match_events');
     let common = 0;
-    while (common < storedIds.length && common < events.length && storedIds[common] === events[common].id) common++;
+    // Same-ID corrections must be persisted too; comparing only IDs lost edited balls after refresh.
+    const prior = storedEvents ? null : await es.index('matchId').getAll(matchId);
+    const bySeq = prior ? new Map(prior.map((r) => [r.seq, r.json])) : null;
+    while (common < storedIds.length && common < events.length && storedIds[common] === events[common].id) {
+      const same = storedEvents
+        ? storedEvents[common] === events[common] || JSON.stringify(encodeEvent(storedEvents[common])) === JSON.stringify(encodeEvent(events[common]))
+        : bySeq!.get(common) === JSON.stringify(encodeEvent(events[common]));
+      if (!same) break;
+      common++;
+    }
     for (let i = common; i < storedIds.length; i++) await es.delete([matchId, i]);
     for (let i = common; i < events.length; i++) await es.put({ matchId, seq: i, eventId: events[i].id, json: JSON.stringify(encodeEvent(events[i])) });
     for (const a of newAudit) await tx.objectStore('audit').add({ matchId, ...a });
     const m = await tx.objectStore('matches').get(matchId);
     if (m) await tx.objectStore('matches').put({ ...m, status: state.status, resultText: state.result?.text ?? null, updatedAt: Date.now() });
+    if (receipt) await tx.objectStore('sync_receipts').put({ matchId, ...receipt });
     await tx.done;
     this.emit('matches', 'events');
   }
+
+  async syncReceipt(matchId: string, commandId: string) { return this.db.get('sync_receipts', [matchId, commandId]); }
 
   async audit(matchId: string): Promise<AuditEntry[]> {
     return (await this.db.getAllFromIndex('audit', 'matchId', matchId)).sort((a, b) => a.at - b.at).map(({ at, action, eventId, detail }) => ({ at, action, eventId, detail }));
   }
 
   async deleteMatch(id: string): Promise<void> {
-    const tx = this.db.transaction(['matches', 'match_events', 'audit'], 'readwrite');
+    const tx = this.db.transaction(['matches', 'match_events', 'audit', 'sync_receipts'], 'readwrite');
+    for (const key of await tx.objectStore('sync_receipts').index('matchId').getAllKeys(id)) await tx.objectStore('sync_receipts').delete(key);
     for (const k of await tx.objectStore('match_events').index('matchId').getAllKeys(id)) await tx.objectStore('match_events').delete(k);
     for (const k of await tx.objectStore('audit').index('matchId').getAllKeys(id)) await tx.objectStore('audit').delete(k);
     await tx.objectStore('matches').delete(id);
@@ -355,11 +370,12 @@ export class Repository {
       decodedImages.push({ key, type, blob: new Blob([base64ToBytes(v.data) as BlobPart], { type }) });
     }
 
-    const tx = this.db.transaction(['teams', 'players', 'matches', 'match_events', 'media'], 'readwrite');
+    const tx = this.db.transaction(['teams', 'players', 'matches', 'match_events', 'media', 'sync_receipts'], 'readwrite');
     for (const t of teams) await tx.objectStore('teams').put(t);
     for (const p of players) await tx.objectStore('players').put(p);
     for (const img of decodedImages) await tx.objectStore('media').put({ ...img, updatedAt: Date.now() });
     for (const { row, events } of matches) {
+      for (const key of await tx.objectStore('sync_receipts').index('matchId').getAllKeys(row.id)) await tx.objectStore('sync_receipts').delete(key);
       await tx.objectStore('matches').put(row);
       const es = tx.objectStore('match_events');
       for (const k of await es.index('matchId').getAllKeys(row.id)) await es.delete(k);

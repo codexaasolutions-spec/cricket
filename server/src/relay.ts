@@ -17,6 +17,17 @@ const MAX_FRAME = 1024 * 1024;
 const ROOM_RE = /^[A-Z0-9]{6,16}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const ROOM_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_BACKLOG = 8 * 1024 * 1024;
+
+function send(ws: WebSocket, text: string): boolean {
+  if (ws.readyState !== ws.OPEN) return false;
+  if (ws.bufferedAmount + Buffer.byteLength(text) > MAX_BACKLOG) {
+    log.warn('relay backpressure: reconnect required', { queuedBytes: ws.bufferedAmount });
+    ws.terminate(); return false;
+  }
+  ws.send(text, (error) => { if (error) ws.terminate(); });
+  return true;
+}
 
 const hash = (t: string) => createHash('sha256').update(t).digest();
 
@@ -64,15 +75,18 @@ export class Relay {
     ws.send(JSON.stringify({ relay: 'ready' }));
     log.info('relay host online', { room: roomId, ip });
     ws.on('message', (data: RawData, isBinary: boolean) => {
-      if (isBinary) return;
+      if (r.host !== ws || isBinary) return;
       const text = data.toString();
-      if (text.length > MAX_FRAME * 2) return;
+      if (Buffer.byteLength(text) > MAX_FRAME * 2) { ws.close(1009, 'Relay envelope too large'); return; }
       let m: { type?: string; conn?: string; data?: unknown };
       try { m = JSON.parse(text); } catch { return; }
       const c = typeof m.conn === 'string' ? r.controllers.get(m.conn) : undefined;
       if (!c) return;
       r.lastActive = Date.now();
-      if (m.type === 'data' && typeof m.data === 'string' && m.data.length <= MAX_FRAME) c.send(m.data);
+      if (m.type === 'data' && typeof m.data === 'string') {
+        if (Buffer.byteLength(m.data) > MAX_FRAME) { c.close(1009, 'Frame too large; resync required'); return; }
+        send(c, m.data);
+      }
       else if (m.type === 'close') { r.controllers.delete(m.conn!); try { c.close(1000, 'Closed by camera phone'); } catch { /* ignore */ } }
     });
     ws.on('close', () => {
@@ -92,18 +106,18 @@ export class Relay {
     r.controllers.set(conn, ws);
     r.lastActive = Date.now();
     ws.send(JSON.stringify({ relay: 'ready' }));
-    r.host.send(JSON.stringify({ type: 'open', conn, remote: 'relay' }));
+    send(r.host, JSON.stringify({ type: 'open', conn, remote: 'relay' }));
     ws.on('message', (data: RawData, isBinary: boolean) => {
       if (isBinary) return;
       const text = data.toString();
-      if (text.length > MAX_FRAME) { ws.close(1009, 'Frame too large'); return; }
+      if (Buffer.byteLength(text) > MAX_FRAME) { ws.close(1009, 'Frame too large'); return; }
       r.lastActive = Date.now();
-      if (r.host && r.host.readyState === r.host.OPEN) r.host.send(JSON.stringify({ type: 'data', conn, data: text }));
+      if (r.host && r.host.readyState === r.host.OPEN) send(r.host, JSON.stringify({ type: 'data', conn, data: text }));
     });
     ws.on('close', () => {
       if (r.controllers.get(conn) !== ws) return;
       r.controllers.delete(conn);
-      if (r.host && r.host.readyState === r.host.OPEN) r.host.send(JSON.stringify({ type: 'close', conn }));
+      if (r.host && r.host.readyState === r.host.OPEN) send(r.host, JSON.stringify({ type: 'close', conn }));
     });
   }
 }

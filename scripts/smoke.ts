@@ -258,6 +258,10 @@ async function main() {
     while ((await host.eventCount(matchId)) !== before + 1) { if (Date.now() > end2) throw new Error('remote ball not applied on the camera phone'); await sleep(200); }
     await ctl.shot('scorer-phone-mobile', 390, 844, true);
     pass('scorer phone paired via relay; remote ball applied exactly once on the camera phone', `room ${room}`);
+    await ctl.goto(`${base}/controller`);
+    await ctl.waitText('Connected to camera phone', 30000);
+    await ctl.waitText('Synced version', 15000);
+    pass('scorer refresh restores pairing and synchronized revision');
     await host.click('Close');
 
     // Readiness → GO LIVE → the RTMP server must actually receive the stream.
@@ -270,7 +274,35 @@ async function main() {
     await sleep(2500);
     await host.shot('studio-live-desktop');
     pass('GO LIVE → gateway reported LIVE (after the RTMP server accepted)');
-    await sleep(10_000);
+    // Exercise scoring while the actual video encoder/uplink is active, not only in preview.
+    const liveEvents = await host.eventCount(matchId);
+    const versionBeforeLiveBall = await host.eval<number>(`[...document.querySelectorAll('canvas')].find(c => c.broadcastDiagnostics).broadcastDiagnostics.graphics.version`);
+    await ctl.key('1');
+    const liveUpdateDeadline = Date.now() + 15000;
+    while ((await host.eventCount(matchId)) !== liveEvents + 1) {
+      if (Date.now() > liveUpdateDeadline) throw new Error('Scoring update did not commit while streaming');
+      await sleep(50);
+    }
+    await host.waitFor<boolean>(`[...document.querySelectorAll('canvas')].find(c => c.broadcastDiagnostics).broadcastDiagnostics.graphics.version > ${versionBeforeLiveBall}`, 'program graphics updated during LIVE');
+    pass('remote scoring commits and invalidates program graphics during the real live video stream');
+    await host.send('Performance.enable');
+    const metricStart = await host.send('Performance.getMetrics');
+    const diagnosticsExpression = `([...document.querySelectorAll('canvas')].find(c => c.broadcastDiagnostics) || {}).broadcastDiagnostics`;
+    const graphicsBefore = await host.eval(diagnosticsExpression);
+    await sleep(35000);
+    const metricEnd = await host.send('Performance.getMetrics');
+    const graphicsAfter = await host.eval(diagnosticsExpression);
+    const metric = (result: any, name: string) => result.metrics.find((m: any) => m.name === name)?.value ?? null;
+    const browserReport = { label: 'Real headless Chrome, synthetic camera, localhost RTMP receiver; no real phone/GPU measurement',
+      windowSeconds: 35, before: graphicsBefore, after: graphicsAfter,
+      rendererTaskSeconds: metric(metricEnd, 'TaskDuration') - metric(metricStart, 'TaskDuration'),
+      heapBeforeBytes: metric(metricStart, 'JSHeapUsedSize'), heapAfterBytes: metric(metricEnd, 'JSHeapUsedSize'), at: new Date().toISOString() };
+    const performanceDir = path.join(here, '..', 'docs', 'performance'); fs.mkdirSync(performanceDir, { recursive: true });
+    fs.writeFileSync(path.join(performanceDir, 'browser-render.json'), JSON.stringify(browserReport, null, 2));
+    if (!graphicsAfter || graphicsAfter.graphics.cacheHits <= graphicsBefore.graphics.cacheHits) throw new Error('Static overlay cache was not used in the browser');
+    if (graphicsAfter.state.reconnects !== 0) throw new Error('A healthy live stream reconnected during the keepalive test');
+    if (graphicsAfter.state.fps < 25 * .7) throw new Error(`Render cadence regressed: ${graphicsAfter.state.fps} fps for the 25 fps test preset`);
+    pass('35-second browser live run crosses keepalive sweeps without reconnecting and reuses static graphics', `${graphicsAfter.state.fps.toFixed(1)} rendered fps`);
     await host.click('Stop broadcast');
     await host.click('Stop broadcast');
     await exited(listener, 20_000);

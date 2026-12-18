@@ -1,4 +1,4 @@
-import { Colors } from './canvas';
+import { Colors, Ease } from './canvas';
 import type { Ctx } from './scorebars';
 import type { EventAnimation } from './animations';
 
@@ -78,15 +78,30 @@ export function leagueEvent(x: Ctx, event: EventAnimation, p: number) {
       cx + ux * (end + 16) - vx * thickness, cy + uy * (end + 16) - vy * thickness,
       cx + ux * start - vx * thickness, cy + uy * start - vy * thickness], i % 3 === 0 ? t.accent : Colors.withAlpha(accent, i % 2 ? .5 : .9));
   }
-  c.fillCircle(cx, cy, radius, 0xff080e1c);
-  c.fillCircle(cx, cy, radius - 7, accent);
-  c.fillCircle(cx, cy, radius - 12, 0xfff3f5fb);
+  // Staged reveal: medallion settles first, then the label plate wipes in, then the detail line fades up.
+  // Only transform/alpha/clip change, so nothing else on screen moves while the sting plays.
+  const medal = Ease.outBack(Ease.seg(p, 0.02, 0.14));
+  // The disc grows by radius; the numeral is never scaled (scaling text makes glyphs shimmer).
+  c.save();
+  c.multiplyAlpha(Ease.seg(p, 0.02, 0.07));
+  const grow = .85 + .15 * Math.min(1, medal);
+  c.fillCircle(cx, cy, radius * grow, 0xff080e1c);
+  c.fillCircle(cx, cy, radius * grow - 7, accent);
+  c.fillCircle(cx, cy, radius * grow - 12, 0xfff3f5fb);
   const numeral = ({ SIX: '6', FOUR: '4', WICKET: 'W', FIFTY: '50', HUNDRED: '100', FIVE_WICKETS: '5' } as Record<string, string>)[event.type] ?? '';
   x.text(numeral || event.headline, cx, cy + radius * .55, numeral ? radius * 1.55 : 45, team, radius * 1.65, 'BLACK', 'CENTER');
+  c.restore();
   const labelTop = top + height * .78;
+  const reveal = Ease.outQuart(Ease.seg(p, 0.08, 0.2));
+  c.save();
+  c.clipRect(l, labelTop - 40, l + (r - l) * reveal, labelTop + 40);
   c.fillPolygon([l + 30, labelTop - 35, r - 24, labelTop - 35, r - 45, labelTop + 35, l + 9, labelTop + 35], accent);
   x.text(event.headline, l + width * .5, labelTop + 18, 47, 0xff081525, width - 100, 'BLACK', 'CENTER');
+  c.restore();
+  c.save();
+  c.multiplyAlpha(Ease.seg(p, 0.16, 0.26));
   x.text(event.detail || d.batting.name, l + width * .5, bottom - 18, 23, Colors.WHITE, width - 80, 'BOLD', 'CENTER');
+  c.restore();
 }
 
 /** Batting table and over-by-over bars share one framed analysis plate. All figures are real match data. */

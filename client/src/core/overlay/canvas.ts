@@ -105,6 +105,7 @@ export const Colors = {
 export const Ease = {
   outCubic: (t: number) => 1 - (1 - t) ** 3,
   inCubic: (t: number) => t * t * t,
+  outQuart: (t: number) => 1 - (1 - t) ** 4,
   outBack(t: number): number { const c1 = 1.70158; const c3 = c1 + 1; const x = t - 1; return 1 + c3 * x * x * x + c1 * x * x; },
   clamp01: (t: number) => Math.max(0, Math.min(1, t)),
   /** Progress of t inside a..b, clamped. */

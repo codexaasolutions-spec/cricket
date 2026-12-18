@@ -12,6 +12,8 @@ import { Observable, streamBitrate, streamFps, streamHeight, streamWidth, type S
 import type { Repository } from '../data/repository';
 import { IngestClient, type IngestStats, type StreamState } from './ingest';
 import { SegmentedRecorder } from './recorder';
+import { FramePacer } from './framePacer';
+import { ReplayBuffer, ReplayPlayer } from './replay';
 import { healthSnapshot, isCritical, isHot, pickRecorderMime, startPressureObserver, type HealthSnapshot } from './health';
 import type { AiAssistant } from './ai';
 
@@ -37,12 +39,16 @@ export interface EngineStatus {
   torchAvailable: boolean;
   exposure: { min: number; max: number; step: number; value: number } | null;
   focusSupported: boolean;
+  /** True while an instant replay is on air. */
+  replaying: boolean;
+  /** Seconds of video available for a replay right now. */
+  replaySeconds: number;
 }
 
 const initialStatus = (): EngineStatus => ({
   cameraOn: false, streamState: 'IDLE', streamMessage: null, bitrateKbps: 0, targetKbps: 0, droppedFrames: 0, queuedKb: 0, uplinkBacklogKb: 0, reconnects: 0, fps: 0,
   audioDb: -90, hasAudio: false, recording: false, recordingWarning: null, health: null, liveSinceMs: 0, error: null, zoomRatio: 1, minZoom: 1, maxZoom: 1,
-  torchAvailable: false, exposure: null, focusSupported: false,
+  torchAvailable: false, exposure: null, focusSupported: false, replaying: false, replaySeconds: 0,
 });
 
 type Caps = MediaTrackCapabilities & { zoom?: { min: number; max: number; step: number }; torch?: boolean; exposureCompensation?: { min: number; max: number; step: number }; focusMode?: string[]; pointsOfInterest?: unknown };
@@ -90,7 +96,9 @@ export class BroadcastEngine {
   private renderedFps = 0;
   private slowTicks = 0;
   private fpsLimit: number;
-  private lastDraw = 0;
+  private pacer: FramePacer;
+  private replayBuffer = new ReplayBuffer();
+  private replayPlayer: ReplayPlayer | null = null;
   private currentBitrate: number;
   private stableTicks = 0;
   private lastBitrateChange = 0;
@@ -102,19 +110,30 @@ export class BroadcastEngine {
   private released = false;
   private slowStreak = 0;
   private healthyStreak = 0;
-  private set(p: Partial<EngineStatus>) { this.status.set({ ...this.status.value, ...p }); }
+  /** Publishes only real changes: every notification re-renders the whole studio screen. */
+  private set(p: Partial<EngineStatus>) {
+    const cur = this.status.value as unknown as Record<string, unknown>;
+    let changed = false;
+    for (const [k, v] of Object.entries(p)) {
+      const old = cur[k];
+      if (old === v || (typeof v === 'object' && v !== null && typeof old === 'object' && old !== null && JSON.stringify(old) === JSON.stringify(v))) continue;
+      changed = true; break;
+    }
+    if (changed) this.status.set({ ...this.status.value, ...p });
+  }
 
   constructor(private readonly composer: OverlayComposer, private prefs: StreamPrefs, private readonly repo: Repository, private readonly ai: AiAssistant | null, private readonly matchId: string | null) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = streamWidth(prefs);
     this.canvas.height = streamHeight(prefs);
-    this.ctx = this.canvas.getContext('2d', { alpha: false, desynchronized: true })!;
+    this.ctx = this.canvas.getContext('2d', { alpha: false })!;
     this.overlay = new OverlayLayer(this.images);
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.playsInline = true;
     this.video.setAttribute('playsinline', '');
     this.fpsLimit = streamFps(prefs);
+    this.pacer = new FramePacer(this.fpsLimit);
     this.currentBitrate = streamBitrate(prefs);
     Object.defineProperty(this.canvas, 'broadcastDiagnostics', { get: () => this.diagnostics() });
     startPressureObserver();
@@ -178,7 +197,7 @@ export class BroadcastEngine {
     if (this.audioDest) for (const t of this.audioDest.stream.getAudioTracks()) this.outStream.addTrack(t);
     await document.fonts?.ready;
     this.fpsWindowStart = performance.now();
-    this.ticker = workerTicker(1000 / streamFps(p), () => this.renderFrame());
+    this.ticker = workerTicker(this.pacer.pollMs, () => this.renderFrame());
     this.statsTimer = setInterval(() => void this.tick(), 1000);
     this.set({ cameraOn: true, hasAudio: this.micStream != null, targetKbps: Math.round(this.currentBitrate / 1000) });
   }
@@ -249,12 +268,18 @@ export class BroadcastEngine {
 
   private renderFrame() {
     const now = performance.now();
-    const interval = 1000 / this.fpsLimit;
-    if (now - this.lastDraw < interval - 2) return;
-    this.lastDraw = now - ((now - this.lastDraw) % interval);
+    if (!this.pacer.due(now)) return;
     const W = this.canvas.width, H = this.canvas.height;
     const t0 = performance.now();
-    this.drawCamera(this.ctx, W, H);
+    const replaying = this.replayPlayer != null && this.replayPlayer.active;
+    if (replaying) {
+      if (!this.replayPlayer!.draw(this.ctx, W, H, now)) this.endReplay(now);
+    } else {
+      if (this.replayPlayer) this.endReplay(now);
+      this.drawCamera(this.ctx, W, H);
+      // Rolling buffer of the camera picture for instant replay; skipped when the device is struggling.
+      if (!this.overloaded && !this.prefs.lowEndMode) this.replayBuffer.capture(this.canvas, now);
+    }
     if (this.cleanCanvas) {
       const cg = this.cleanCanvas.getContext('2d')!;
       cg.drawImage(this.canvas, 0, 0);
@@ -327,7 +352,7 @@ export class BroadcastEngine {
     const health = await healthSnapshot(this.overloaded);
     const target = streamFps(this.prefs);
     const fpsLimit = isCritical(health) ? Math.min(target, 15) : isHot(health) ? Math.min(target, 20) : target;
-    if (fpsLimit !== this.fpsLimit) { this.fpsLimit = fpsLimit; this.ticker?.setInterval(1000 / fpsLimit); }
+    if (fpsLimit !== this.fpsLimit) { this.fpsLimit = fpsLimit; this.pacer.setFps(fpsLimit); this.ticker?.setInterval(this.pacer.pollMs); }
     const ing = this.ingest;
     if (ing && this.prefs.adaptiveBitrate && ing.state === 'LIVE') {
       const max = streamBitrate(this.prefs);
@@ -355,9 +380,35 @@ export class BroadcastEngine {
       fps: this.renderedFps, audioDb, health, targetKbps: Math.round(this.currentBitrate / 1000), uplinkBacklogKb: Math.round((ing?.uplinkBacklog ?? 0) / 1024),
       recordingWarning: this.recorder?.warning ?? this.cleanRecorder?.warning ?? null,
       recording: this.recorder != null && !this.recorder.stopped,
+      replaySeconds: Math.floor(this.replayBuffer.seconds),
     });
     } catch (error) { this.set({ error: `Broadcast health check failed: ${(error as Error).message}` }); }
     finally { this.ticking = false; }
+  }
+
+  /**
+   * Puts the last `seconds` of camera video on air again, at `speed` (1 = normal, 0.5 = slow motion), with a REPLAY tag.
+   * Returns false when there is not enough video buffered yet.
+   */
+  startReplay(seconds = 8, speed = 1): boolean {
+    if (this.released || !this.status.value.cameraOn) return false;
+    const frames = this.replayBuffer.last(seconds);
+    if (frames.length < 8) return false;
+    this.replayPlayer?.finish();
+    const now = performance.now();
+    this.replayPlayer = new ReplayPlayer(frames, speed, now);
+    this.composer.setReplay(true, now, speed < 1);
+    this.set({ replaying: true });
+    return true;
+  }
+
+  stopReplay() { if (this.replayPlayer) this.endReplay(performance.now()); }
+
+  private endReplay(now: number) {
+    this.replayPlayer?.finish();
+    this.replayPlayer = null;
+    this.composer.setReplay(false, now, false);
+    this.set({ replaying: false });
   }
 
   markHighlight(label: string) {
@@ -384,6 +435,7 @@ export class BroadcastEngine {
     this.released = true;
     await this.stopLive();
     this.ticker?.stop(); this.ticker = null;
+    this.replayPlayer?.finish(); this.replayPlayer = null; this.replayBuffer.clear();
     if (this.statsTimer) clearInterval(this.statsTimer);
     for (const t of [...(this.camStream?.getTracks() ?? []), ...(this.micStream?.getTracks() ?? [])]) t.stop();
     this.camStream = null; this.micStream = null;

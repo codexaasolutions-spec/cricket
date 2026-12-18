@@ -81,8 +81,10 @@ function applyMotion(x: Ctx, m: Motion, k: number, entering: boolean) {
     case 'SLIDE': c.translate(entering ? -(1 - k) * x.w : k * x.w, 0); break;
     case 'WIPE': { const half = (x.w / 2) * shown; c.clipRect(x.w / 2 - half, 0, x.w / 2 + half, x.h); break; }
     case 'ZOOM': {
-      const sc = entering ? 0.85 + 0.15 * Ease.outCubic(k) : 1;
-      c.scale(sc, sc, x.w / 2, x.h * 0.47);
+      // Text is never scaled: a changing scale re-rasterises every glyph each frame and the type shimmers.
+      // The "zoom" feel is a short whole-pixel rise plus fade instead.
+      const rise = entering ? Math.round((1 - Ease.outCubic(k)) * 28) : 0;
+      if (rise) c.translate(0, rise);
       c.multiplyAlpha(Ease.clamp01(shown * 1.6));
       break;
     }
@@ -102,8 +104,8 @@ function band(x: Ctx, a: EventAnimation, col: number, p: number) {
   c.fillGradientRect(0, top, w, bottom, Colors.lighten(col, 0.12), Colors.darken(col, 0.18));
   c.save();
   c.clipRect(0, top, w, bottom);
-  const shift = (p * 600) % 160;
-  let sx = -bh - 160 + shift;
+  // Static texture: stripes that scroll across the full width read as the whole screen vibrating.
+  let sx = -bh - 160;
   while (sx < w + bh) {
     c.fillPolygon([sx, bottom, sx + 60, bottom, sx + 60 + bh, top, sx + bh, top], Colors.withAlpha(onCol, 0.06));
     sx += 160;

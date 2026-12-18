@@ -11,6 +11,12 @@ import { historySummary } from './history';
 interface ActiveCard { type: CardType; arg: string | null; shownAt: number; hideAt: number | null; hidingFrom: number | null }
 const MAX_CUES = 4;
 const MAX_CUE_AGE_MS = 8000;
+/** One timing for every card so entrances/exits feel consistent. */
+export const CARD_IN_MS = 450;
+export const CARD_OUT_MS = 350;
+/** A manual cue repeated inside this window of the same cue starting is a double-tap, not a new event. */
+const DUPLICATE_CUE_MS = 600;
+const REPLAY_TAG_MS = 300;
 
 export class OverlayComposer {
   private _settings: GraphicsSettings;
@@ -18,6 +24,9 @@ export class OverlayComposer {
   private queue: EventAnimation[] = [];
   private current: EventAnimation | null = null;
   private card: ActiveCard | null = null;
+  /** Next card waiting for the visible one to finish leaving (scenes change in sequence, never pop). */
+  private pendingCard: { type: CardType; arg: string | null; autoHideMs: number | null } | null = null;
+  private replay: { on: boolean; at: number; slow: boolean } | null = null;
   private lastEventCount = -1;
   private lastState: MatchState | null = null;
   private lastEventId: string | null = null;
@@ -39,7 +48,7 @@ export class OverlayComposer {
 
   get settings(): GraphicsSettings { return this._settings; }
   set settings(v: GraphicsSettings) { this._settings = v; this.version++; }
-  get currentCard(): CardType | null { return this.card?.type ?? null; }
+  get currentCard(): CardType | null { return this.pendingCard?.type ?? this.card?.type ?? null; }
   get broadcastData(): BroadcastData | null { return this.data; }
 
   /** Feed every new match snapshot. Animations play only for newly added events, never on undo/replay. */
@@ -53,7 +62,7 @@ export class OverlayComposer {
     this.version++;
     const count = state.eventCount;
     if (this.lastEventCount >= 0 && (count < this.lastEventCount || (count === this.lastEventCount && state !== this.lastState))) {
-      this.queue = []; this.current = null; this.card = null;
+      this.queue = []; this.current = null; this.card = null; this.pendingCard = null;
     } else if (this.lastEventCount >= 0 && count > this.lastEventCount) {
       // A stale selection snapshot must not replay the previous delivery's highlight.
       if (state.lastEventId !== this.lastEventId) this.enqueueHighlights(state, _now);
@@ -91,6 +100,9 @@ export class OverlayComposer {
   /** Plays an animation on demand (Graphics Studio preview or a manual button). */
   trigger(type: HighlightType, detail = '', _now: number = performance.now()) {
     const a = { ...animationOf(this._settings, type), enabled: true };
+    const same = (e: EventAnimation) => e.type === type && e.detail === detail;
+    if (this.queue.some(same)) return;
+    if (this.current && same(this.current) && _now - this.current.startedAt < DUPLICATE_CUE_MS) return;
     const event = new EventAnimation(type, Animations.headline(type), detail, a, this.seed++);
     event.queuedAt = _now;
     if (this.queue.length >= MAX_CUES) this.queue.shift();
@@ -99,8 +111,16 @@ export class OverlayComposer {
   }
 
   showCard(type: CardType, now: number, autoHideMs: number | null = null, arg: string | null = null) {
-    if (this.card?.type === type && this.card.arg === arg && this.card.hidingFrom == null) {
-      this.card.hideAt = autoHideMs != null ? now + autoHideMs : null;
+    const c = this.card;
+    if (c && c.type === type && c.arg === arg && c.hidingFrom == null) {
+      c.hideAt = autoHideMs != null ? now + autoHideMs : null;
+      this.pendingCard = null;
+      this.version++; return;
+    }
+    if (c) {
+      // Let the visible card leave first; the newest request wins if several arrive meanwhile.
+      if (c.hidingFrom == null) c.hidingFrom = now;
+      this.pendingCard = { type, arg, autoHideMs };
       this.version++; return;
     }
     this.card = { type, arg, shownAt: now, hideAt: autoHideMs != null ? now + autoHideMs : null, hidingFrom: null };
@@ -108,7 +128,15 @@ export class OverlayComposer {
   }
 
   hideCard(now: number) {
+    this.pendingCard = null;
     if (this.card && this.card.hidingFrom == null) this.card.hidingFrom = now;
+    this.version++;
+  }
+
+  /** Shows or hides the REPLAY tag (the engine switches the picture itself). */
+  setReplay(on: boolean, now: number, slow = false) {
+    if (this.replay?.on === on && this.replay.slow === slow) return;
+    this.replay = { on, at: now, slow };
     this.version++;
   }
 
@@ -117,8 +145,10 @@ export class OverlayComposer {
   /** True while something moves; the renderer should then redraw every frame. */
   isAnimating(now: number): boolean {
     const c = this.card;
-    return this.current != null || this.queue.length > 0 || (c != null && (
-      now >= c.shownAt && now - c.shownAt < 450 || c.hidingFrom != null || c.hideAt != null && now >= c.hideAt));
+    const r = this.replay;
+    if (r && now - r.at < REPLAY_TAG_MS) return true;
+    return this.current != null || this.queue.length > 0 || this.pendingCard != null || (c != null && (
+      now >= c.shownAt && now - c.shownAt < CARD_IN_MS || c.hidingFrom != null || c.hideAt != null && now >= c.hideAt));
   }
   /** Cache invalidation at scheduled entrances/exits; stable card holds need no redraw. */
   needsRender(now: number): boolean {
@@ -129,7 +159,7 @@ export class OverlayComposer {
     if (!c) return 'none';
     if (now < c.shownAt) return 'scheduled';
     if (c.hidingFrom != null || c.hideAt != null && now >= c.hideAt) return 'exit';
-    return now - c.shownAt < 450 ? 'enter' : 'hold';
+    return now - c.shownAt < CARD_IN_MS ? 'enter' : 'hold';
   }
 
   /** Draws the overlay for an output of outW x outH pixels on a transparent canvas. */
@@ -161,9 +191,30 @@ export class OverlayComposer {
       Scorebars.draw(x);
       canvas.restore();
     }
+    this.drawReplayTag(x, canvas, now);
     if (card && card.progress > 0) Cards.draw(x, card.type, card.progress, card.arg);
     if (anim) Animations.draw(x, anim, now);
     canvas.restore();
+  }
+
+  /** Top-centre tag while a replay is on air; fades/slides in and out over REPLAY_TAG_MS, whole-pixel motion only. */
+  private drawReplayTag(x: Ctx, c: OverlayCanvas, now: number) {
+    const r = this.replay;
+    if (!r) return;
+    const k = Math.max(0, Math.min(1, (now - r.at) / REPLAY_TAG_MS));
+    const shown = r.on ? 1 - (1 - k) ** 3 : 1 - k * k * k;
+    if (shown <= 0.001) { if (!r.on) this.replay = null; return; }
+    const label = r.slow ? 'REPLAY  ·  SLOW MOTION' : 'REPLAY';
+    const size = x.ts(34);
+    const width = Math.round(c.measureText(label, size, 'BLACK') + 72);
+    const left = Math.round((x.w - width) / 2), top = Math.round(x.margin);
+    c.save();
+    c.multiplyAlpha(shown);
+    c.translate(0, -Math.round((1 - shown) * 18));
+    c.fillRect(left, top, left + width, top + 62, x.t.panel);
+    c.fillRect(left, top, left + 8, top + 62, x.t.accent);
+    x.text(label, left + width / 2 + 4, top + 43, 34, x.t.text, width - 40, 'BLACK', 'CENTER');
+    c.restore();
   }
 
   private advance(now: number) {
@@ -180,15 +231,21 @@ export class OverlayComposer {
     const c = this.card;
     if (c) {
       const hiding = c.hidingFrom ?? (c.hideAt != null && now >= c.hideAt ? c.hideAt : null);
-      if (hiding != null && now - hiding >= 350) { this.card = null; this.version++; }
+      if (hiding != null && now - hiding >= CARD_OUT_MS) {
+        this.card = null;
+        const next = this.pendingCard;
+        this.pendingCard = null;
+        if (next) this.card = { type: next.type, arg: next.arg, shownAt: now, hideAt: next.autoHideMs != null ? now + next.autoHideMs : null, hidingFrom: null };
+        this.version++;
+      }
     }
   }
 }
 
 function cardProgress(c: ActiveCard, now: number): number {
-  const inP = Math.max(0, Math.min(1, (now - c.shownAt) / 450));
+  const inP = Math.max(0, Math.min(1, (now - c.shownAt) / CARD_IN_MS));
   const hiding = c.hidingFrom ?? (c.hideAt != null && now >= c.hideAt ? c.hideAt : null);
-  return hiding != null ? Math.max(0, Math.min(1, inP * (1 - (now - hiding) / 350))) : inP;
+  return hiding != null ? Math.max(0, Math.min(1, inP * (1 - (now - hiding) / CARD_OUT_MS))) : inP;
 }
 
 function detailFor(state: MatchState, type: HighlightType, playerId: string | null, text: string, all: Set<HighlightType>): string {

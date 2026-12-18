@@ -155,6 +155,9 @@ export function HistoryScreen() {
         {matches.map((m) => (
           <div key={m.id} className="flex items-center gap-1">
             <div className="min-w-0 flex-1"><MatchRowView m={m} onClick={() => nav.navigate(m.configJson == null ? `${Routes.WIZARD}?draft=${m.id}` : `${Routes.MATCH}/${m.id}`)} /></div>
+            {m.configJson != null && <button className="btn btn-text mb-2" onClick={async () => {
+              try { const id = await s.repo.rematch(m.id); nav.navigate(`${Routes.WIZARD}?draft=${id}&step=4`); } catch (err) { setMsg((err as Error).message); }
+            }}>{wt(t, 'rematch')}</button>}
             <button className="btn btn-text mb-2 !text-wicket" onClick={() => setDeleting(m)}>{t('delete')}</button>
           </div>
         ))}

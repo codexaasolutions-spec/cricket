@@ -47,6 +47,28 @@ describe('Repository', () => {
     expect(await r.image('logo:a')).toBeNull();
   });
 
+  it('rematch: same teams, XI and rules with a fresh match; deleted players/teams are not carried over', async () => {
+    const { repo: r } = await repo();
+    await seedTeams(r);
+    const d = newDraft({ title: 'Final', venue: 'Lahore', tournament: 'Cup', teamAId: 'a', teamBId: 'b', overs: 8, tossWinnerId: 'a', tossDecision: 'BAT', umpires: 'X, Y',
+      xiA: Array.from({ length: 11 }, (_, i) => `a${i}`), xiB: Array.from({ length: 11 }, (_, i) => `b${i}`), wideRuns: 2 });
+    await r.saveDraft(d);
+    await r.createMatch(await r.buildConfig(d));
+    await r.upsertPlayer({ ...player('a3', 'a', 3) }); // unchanged player stays
+    await r.deletePlayer('a10');
+    const id = await r.rematch(d.id);
+    expect(id).not.toBe(d.id);
+    const n = (await r.draft(id))!;
+    expect(n.teamAId).toBe('a'); expect(n.teamBId).toBe('b');
+    expect(n.overs).toBe(8); expect(n.wideRuns).toBe(2); expect(n.venue).toBe('Lahore'); expect(n.umpires).toBe('X, Y');
+    expect(n.xiA).toHaveLength(10); expect(n.xiA).not.toContain('a10'); expect(n.xiB).toHaveLength(11);
+    expect(n.tossWinnerId).toBeNull(); expect(n.tossDecision).toBeNull(); // toss is decided again
+    await r.deleteTeam('b');
+    const n2 = (await r.draft(await r.rematch(d.id)))!;
+    expect(n2.teamBId).toBeNull(); expect(n2.xiB).toEqual([]);
+    await expect(r.rematch(id)).rejects.toThrow(); // an unfinished draft cannot be repeated
+  });
+
   it('draft → config → match; events persist diff-based and survive reload (refresh recovery)', async () => {
     const { db, repo: r } = await repo();
     await seedTeams(r);

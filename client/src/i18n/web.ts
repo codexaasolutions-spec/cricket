@@ -3,6 +3,11 @@ import { format, type T } from './index';
 
 const en = {
   import_match: 'Import match file',
+  rematch: 'Rematch',
+  replay: 'Replay',
+  replay_slow: 'Slow-mo replay',
+  replay_stop: 'Stop replay',
+  replay_not_ready: 'Replay needs a few seconds of live video first',
   privacy_web: 'Everything is stored in this browser (IndexedDB) on this device. Your stream key is encrypted with a key the browser will not export. Video goes only to the gateway you configure, which forwards it to Facebook. Nothing is sent anywhere else.',
   help_two_phones_web: 'On the camera phone open Pair scorer to show a QR code. On the second phone open this app, tap Scorer phone and scan the code (or type the room and code). Both phones need to reach the gateway; on a local Wi-Fi network the gateway can run on a laptop with no internet.',
   help_gateway: 'Streaming gateway',
@@ -68,6 +73,11 @@ export type WebKey = keyof typeof en;
 
 const ur: Partial<Record<WebKey, string>> = {
   import_match: 'میچ فائل درآمد کریں',
+  rematch: 'دوبارہ میچ',
+  replay: 'ری پلے',
+  replay_slow: 'سلو موشن ری پلے',
+  replay_stop: 'ری پلے بند کریں',
+  replay_not_ready: 'ری پلے کے لیے پہلے چند سیکنڈ لائیو ویڈیو چاہیے',
   privacy_web: 'سب کچھ اسی ڈیوائس کے براؤزر (IndexedDB) میں محفوظ ہوتا ہے۔ اسٹریم کی خفیہ رکھی جاتی ہے۔ ویڈیو صرف آپ کے گیٹ وے کو جاتی ہے جو اسے فیس بک پر بھیجتا ہے۔',
   help_two_phones_web: 'کیمرہ فون پر اسکورر جوڑیں کھولیں تاکہ QR کوڈ نظر آئے۔ دوسرے فون پر یہ ایپ کھولیں، اسکورر فون منتخب کریں اور کوڈ اسکین کریں (یا روم اور کوڈ لکھیں)۔ دونوں فونز کو گیٹ وے تک رسائی چاہیے۔',
   help_gateway: 'اسٹریمنگ گیٹ وے',

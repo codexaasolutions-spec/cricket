@@ -56,7 +56,13 @@ export function GraphicsStudioScreen() {
     const ctx = c.getContext('2d')!;
     const overlay = new Canvas2DOverlay(ctx, images);
     let raf = 0;
+    let drawnVersion = -1, drawnImages = -1;
     const draw = () => {
+      raf = requestAnimationFrame(draw);
+      // Static graphics are not re-rasterised every display frame; only a change or a running animation repaints.
+      const now = performance.now();
+      if (composer.version === drawnVersion && images.version === drawnImages && !composer.needsRender(now)) return;
+      drawnVersion = composer.version; drawnImages = images.version;
       const k = c.width / outW;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const grad = ctx.createLinearGradient(0, 0, 0, c.height);
@@ -64,8 +70,8 @@ export function GraphicsStudioScreen() {
       ctx.fillStyle = grad; ctx.fillRect(0, 0, c.width, c.height);
       ctx.fillStyle = '#C4AA78'; ctx.fillRect(c.width * 0.45, c.height * 0.4, c.width * 0.1, c.height * 0.6);
       ctx.scale(k, k);
-      try { composer.render(overlay, outW, outH, performance.now()); } catch { /* keep the preview alive */ }
-      raf = requestAnimationFrame(draw);
+      try { composer.render(overlay, outW, outH, now); } catch { /* keep the preview alive */ }
+      // If render() advanced the schedule it bumped the version, so the next frame repaints once more.
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

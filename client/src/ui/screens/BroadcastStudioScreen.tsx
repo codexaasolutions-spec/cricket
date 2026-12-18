@@ -158,6 +158,9 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
   const [showScoring, setShowScoring] = useState(true);
   const [muted, setMuted] = useState(false);
   const [torch, setTorch] = useState(false);
+  const [replayMsg, setReplayMsg] = useState<string | null>(null);
+  useEffect(() => { if (!replayMsg) return; const tm = setTimeout(() => setReplayMsg(null), 3500); return () => clearTimeout(tm); }, [replayMsg]);
+  const playReplay = (seconds: number, speed: number) => { if (!engine.startReplay(seconds, speed)) setReplayMsg(wt(t, 'replay_not_ready')); };
   const previewRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const editBalls = useCallback(() => nav.navigate(`${Routes.MATCH}/${lm.matchId}`), [nav, lm.matchId]);
@@ -221,7 +224,14 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
           <button className="btn btn-outline" onClick={() => lm.composer.showCard('BATTER_CARD', performance.now(), 8000)}>{t('batter')}</button>
           <button className="btn btn-outline" onClick={() => lm.composer.showCard('BOWLER_CARD', performance.now(), 8000)}>{t('bowler')}</button>
           <button className="btn btn-outline" onClick={() => { lm.composer.hideCard(performance.now()); lm.composer.clearAnimations(); }}>{t('hide')}</button>
+          {status.replaying
+            ? <button className="btn btn-signal" onClick={() => engine.stopReplay()}>{wt(t, 'replay_stop')}</button>
+            : <>
+              <button className="btn btn-outline" disabled={!status.cameraOn} onClick={() => playReplay(8, 1)}>{wt(t, 'replay')}</button>
+              <button className="btn btn-outline" disabled={!status.cameraOn} onClick={() => playReplay(6, 0.5)}>{wt(t, 'replay_slow')}</button>
+            </>}
         </div>
+        {replayMsg && <p className="mt-2 text-signal" role="status">{replayMsg}</p>}
       </div>
       <div className="scroll-x flex items-center gap-1.5 py-1 md:flex-wrap">
         {!isLive && !status.recording

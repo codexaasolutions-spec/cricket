@@ -29,7 +29,22 @@ export class Canvas2DOverlay implements OverlayCanvas {
     this.save();
     try { draw(); } finally { while (this.depth > depth) this.restore(); }
   }
-  translate(dx: number, dy: number) { this.g.translate(dx, dy); }
+  /**
+   * Moves the origin, snapped to whole device pixels when the current transform is axis-aligned. A graphic sliding
+   * by fractional pixels is re-rasterised with different anti-aliasing every frame, which makes text and thin rules
+   * shimmer ("shake") while they move; whole-pixel steps keep every glyph identical from frame to frame.
+   */
+  translate(dx: number, dy: number) {
+    const g = this.g;
+    if (typeof g.getTransform === 'function') {
+      const m = g.getTransform();
+      if (m.b === 0 && m.c === 0 && m.a > 0 && m.d > 0) {
+        dx = (Math.round(m.e + dx * m.a) - m.e) / m.a;
+        dy = (Math.round(m.f + dy * m.d) - m.f) / m.d;
+      }
+    }
+    g.translate(dx, dy);
+  }
   scale(sx: number, sy: number, px = 0, py = 0) {
     if (px !== 0 || py !== 0) { this.g.translate(px, py); this.g.scale(sx, sy); this.g.translate(-px, -py); }
     else this.g.scale(sx, sy);

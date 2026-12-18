@@ -3,7 +3,7 @@
  * told which tables changed so screens refresh like Room's Flow queries did.
  */
 import type { Db, EventRow, MatchRow, PlayerRow, RecordingRow, TeamRow } from './db';
-import { draftFromJson, draftToJson, type MatchDraft } from './draft';
+import { draftFromJson, draftToJson, newDraft, type MatchDraft } from './draft';
 import {
   CodecError, MatchConfig, MatchEngine, decodeConfig, decodeEvent, encodeConfig, encodeEvent, encodeMatch, decodeMatch, matchRules,
   PLAYER_ROLES, playerRef, scoreOnlyPlayers, teamSheet, type AuditEntry, type MatchEvent, type MatchState, type PlayerRole, type TeamSheet,
@@ -118,6 +118,35 @@ export class Repository {
   async draft(id: string): Promise<MatchDraft | null> {
     const m = await this.db.get('matches', id);
     return m?.draftJson ? draftFromJson(m.draftJson) : null;
+  }
+
+  /**
+   * Starts a new match from an earlier one: same teams, same playing XI, same rules, venue and officials, with a fresh id,
+   * today's date and no toss or score. Nothing about teams or players has to be entered again. Players or teams that were
+   * deleted since are left out and the wizard asks for them. Returns the id of the new draft.
+   */
+  async rematch(matchId: string): Promise<string> {
+    const m = await this.db.get('matches', matchId);
+    if (!m?.configJson) throw new Error('Only a match that was set up can be repeated');
+    const c = decodeConfig(JSON.parse(m.configJson));
+    const [a, b] = await Promise.all([this.db.get('teams', c.teamA.id), this.db.get('teams', c.teamB.id)]);
+    const alive = async (teamId: string, ids: string[]) => {
+      const have = new Set((await this.players(teamId)).map((p) => p.id));
+      return ids.filter((id) => have.has(id));
+    };
+    const draft = newDraft({
+      title: c.title, tournament: c.tournament, venue: c.venue,
+      teamAId: a ? c.teamA.id : null, teamBId: b ? c.teamB.id : null,
+      overs: c.rules.oversPerInnings, ballsPerOver: c.rules.ballsPerOver, inningsPerSide: c.rules.inningsPerSide,
+      lastManStands: c.rules.lastManStands, maxOversPerBowler: c.rules.maxOversPerBowler, wideRuns: c.rules.wideRuns,
+      noBallRuns: c.rules.noBallRuns, freeHit: c.rules.freeHitOnNoBall,
+      xiA: a ? await alive(c.teamA.id, c.teamA.players.map((p) => p.id)) : [], xiB: b ? await alive(c.teamB.id, c.teamB.players.map((p) => p.id)) : [],
+      umpires: c.umpires.join(', '), commentators: c.commentators.join(', '),
+      scoreOnlyA: c.teamA.scoreOnly, scoreOnlyB: c.teamB.scoreOnly,
+      scoreOnlyCountA: Math.max(2, Math.min(15, c.teamA.players.length || 11)), scoreOnlyCountB: Math.max(2, Math.min(15, c.teamB.players.length || 11)),
+    });
+    await this.saveDraft(draft);
+    return draft.id;
   }
 
   /** Builds the immutable match configuration from a completed draft. */

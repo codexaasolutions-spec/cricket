@@ -12,8 +12,11 @@ import { Observable, streamBitrate, streamFps, streamHeight, streamWidth, type S
 import type { Repository } from '../data/repository';
 import { IngestClient, type IngestStats, type StreamState } from './ingest';
 import { SegmentedRecorder } from './recorder';
-import { FramePacer } from './framePacer';
+import { CameraClock, FramePacer } from './framePacer';
+import { OutputTrack } from './outputTrack';
 import { ReplayBuffer, ReplayPlayer } from './replay';
+import { ReplayArchive, archiveTime } from './replayArchive';
+import { ReplayDeck } from './replayDeck';
 import { healthSnapshot, isCritical, isHot, pickRecorderMime, startPressureObserver, type HealthSnapshot } from './health';
 import type { AiAssistant } from './ai';
 
@@ -97,8 +100,16 @@ export class BroadcastEngine {
   private slowTicks = 0;
   private fpsLimit: number;
   private pacer: FramePacer;
+  private clock = new CameraClock();
+  private frameCallback = 0;
+  private frameReader: ReadableStreamDefaultReader<VideoFrame> | null = null;
+  private frameSource: 'camera track' | 'video element' | 'timer' = 'timer';
+  private output: OutputTrack | null = null;
   private replayBuffer = new ReplayBuffer();
   private replayPlayer: ReplayPlayer | null = null;
+  /** Whole-match replay video and its player. */
+  readonly archive: ReplayArchive;
+  readonly deck: ReplayDeck;
   private currentBitrate: number;
   private stableTicks = 0;
   private lastBitrateChange = 0;
@@ -135,6 +146,11 @@ export class BroadcastEngine {
     this.fpsLimit = streamFps(prefs);
     this.pacer = new FramePacer(this.fpsLimit);
     this.currentBitrate = streamBitrate(prefs);
+    this.archive = new ReplayArchive(matchId ?? 'no-match', this.canvas.width, this.canvas.height);
+    this.deck = new ReplayDeck(this.archive, (on, slow) => {
+      this.composer.setReplay(on, performance.now(), on && slow);
+      this.set({ replaying: on });
+    });
     Object.defineProperty(this.canvas, 'broadcastDiagnostics', { get: () => this.diagnostics() });
     startPressureObserver();
   }
@@ -145,8 +161,13 @@ export class BroadcastEngine {
   get cameraStream(): MediaStream | null { return this.camStream; }
   diagnostics() {
     return { at: new Date().toISOString(), matchId: this.matchId, score: this.composer.broadcastData?.scoreText,
-      state: this.status.value, output: { width: this.outputWidth, height: this.outputHeight },
+      state: this.status.value, output: { width: this.outputWidth, height: this.outputHeight }, camera: this.cameraDiagnostics(),
       graphics: { rasterizations: this.overlay.rasterizations, cacheHits: this.overlay.cacheHits, lastRenderMs: this.overlay.lastRenderMs, version: this.composer.version } };
+  }
+
+  private cameraDiagnostics() {
+    const { width, height, frameRate, facingMode } = this.camTrack?.getSettings() ?? {};
+    return { width, height, frameRate, facingMode, measuredFps: Math.round(this.clock.fps * 10) / 10, frameSource: this.frameSource, output: this.output?.mode };
   }
 
   /** Opens the camera + microphone and starts the compositor; preview only, nothing is sent yet. */
@@ -164,7 +185,8 @@ export class BroadcastEngine {
     const landscapeSensor = (p.extraRotation === 90 || p.extraRotation === 270) ? h >= w : w >= h;
     const video: MediaTrackConstraints = {
       width: { ideal: landscapeSensor ? Math.max(w, h) : Math.min(w, h) }, height: { ideal: landscapeSensor ? Math.min(w, h) : Math.max(w, h) },
-      frameRate: { ideal: streamFps(p), max: 30 },
+      // Always the sensor's normal 30 fps: asking for e.g. 25 makes the browser drop frames unevenly. Lower output rates divide it evenly.
+      frameRate: { ideal: 30, max: 30 },
       ...(p.cameraId ? { deviceId: { exact: p.cameraId } } : { facingMode: p.useFrontCamera ? 'user' : 'environment' }),
     };
     try {
@@ -193,11 +215,14 @@ export class BroadcastEngine {
     await this.video.play().catch(() => undefined);
     this.setupAudio();
     this.readCapabilities();
-    this.outStream = this.canvas.captureStream(streamFps(p));
+    this.output = new OutputTrack(this.canvas, streamFps(p));
+    this.outStream = new MediaStream([this.output.track]);
     if (this.audioDest) for (const t of this.audioDest.stream.getAudioTracks()) this.outStream.addTrack(t);
     await document.fonts?.ready;
     this.fpsWindowStart = performance.now();
-    this.ticker = workerTicker(this.pacer.pollMs, () => this.renderFrame());
+    void this.archive.load();
+    this.watchCameraFrames();
+    this.ticker = workerTicker(this.pacer.pollMs, () => this.onTimer());
     this.statsTimer = setInterval(() => void this.tick(), 1000);
     this.set({ cameraOn: true, hasAudio: this.micStream != null, targetKbps: Math.round(this.currentBitrate / 1000) });
   }
@@ -250,9 +275,8 @@ export class BroadcastEngine {
 
   /* ---------------------------------------------------------------- compositor */
 
-  private drawCamera(g: CanvasRenderingContext2D, W: number, H: number) {
-    const v = this.video;
-    const vw = v.videoWidth, vh = v.videoHeight;
+  private drawCamera(g: CanvasRenderingContext2D, v: HTMLVideoElement | VideoFrame, W: number, H: number) {
+    const [vw, vh] = v instanceof HTMLVideoElement ? [v.videoWidth, v.videoHeight] : [v.displayWidth, v.displayHeight];
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
     if (!vw || !vh) return;
@@ -266,9 +290,68 @@ export class BroadcastEngine {
     g.restore();
   }
 
-  private renderFrame() {
+  /**
+   * The camera is the master clock: each camera frame is composited once, when it arrives. Compositing on an independent
+   * timer showed some camera frames twice and skipped others although the frame rate looked perfect - visible as shaking.
+   */
+  private watchCameraFrames() {
+    if (this.readCameraTrack()) return;
+    const v = this.video;
+    if (typeof v.requestVideoFrameCallback !== 'function') return;
+    this.frameSource = 'video element';
+    const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+      if (this.released) return;
+      this.frameCallback = v.requestVideoFrameCallback(onFrame);
+      this.onCameraFrame(v, meta.captureTime != null ? meta.captureTime * 1000 : null);
+    };
+    this.frameCallback = v.requestVideoFrameCallback(onFrame);
+  }
+
+  /**
+   * Best source: every frame straight from the camera track, not tied to the screen refresh. Only used where VideoFrame
+   * knows its rotation; older Android browsers would hand out sideways or upside-down pictures.
+   */
+  private readCameraTrack(): boolean {
+    const Processor = (globalThis as { MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream<VideoFrame> } }).MediaStreamTrackProcessor;
+    const track = this.camTrack;
+    if (!Processor || !track || typeof VideoFrame === 'undefined' || !('rotation' in VideoFrame.prototype)) return false;
+    let reader: ReadableStreamDefaultReader<VideoFrame>;
+    try { reader = new Processor({ track, maxBufferSize: 3 }).readable.getReader(); } catch { return false; }
+    this.frameReader = reader;
+    this.frameSource = 'camera track';
+    void (async () => {
+      for (;;) {
+        const { value: frame, done } = await reader.read();
+        if (done || !frame) break;
+        try { if (!this.released) this.onCameraFrame(frame, frame.timestamp); } finally { frame.close(); }
+      }
+    })().catch(() => undefined); // the timer keeps drawing from the video element
+    return true;
+  }
+
+  private onCameraFrame(source: HTMLVideoElement | VideoFrame, timestamp: number | null) {
     const now = performance.now();
-    if (!this.pacer.due(now)) return;
+    if (!this.clock.frame(now, this.fpsLimit)) return;
+    // Never put a sideways picture on air: if the raw frame disagrees with the player about orientation, trust the player.
+    const { videoWidth: w, videoHeight: h } = this.video;
+    const sideways = !(source instanceof HTMLVideoElement) && w > 0 && (w >= h) !== (source.displayWidth >= source.displayHeight);
+    this.renderFrame(now, sideways ? this.video : source, timestamp);
+  }
+
+  /** Keeps the clean camera picture for replays. The canvas holds it at this moment, before any graphics. */
+  private archivePicture(now: number, timestamp: number | null) {
+    const weak = this.overloaded || this.prefs.lowEndMode;
+    if (this.archive.supported) this.archive.capture(this.canvas, now, timestamp, weak);
+    else if (!weak) this.replayBuffer.capture(this.canvas, now);
+  }
+
+  /** Keeps picture and graphics running when no camera frames arrive (hidden tab, camera stall, old browser). */
+  private onTimer() {
+    const now = performance.now();
+    if (!this.clock.alive(now) && this.pacer.due(now)) this.renderFrame(now);
+  }
+
+  private renderFrame(now: number, source: HTMLVideoElement | VideoFrame = this.video, timestamp: number | null = null) {
     const W = this.canvas.width, H = this.canvas.height;
     const t0 = performance.now();
     const replaying = this.replayPlayer != null && this.replayPlayer.active;
@@ -276,9 +359,10 @@ export class BroadcastEngine {
       if (!this.replayPlayer!.draw(this.ctx, W, H, now)) this.endReplay(now);
     } else {
       if (this.replayPlayer) this.endReplay(now);
-      this.drawCamera(this.ctx, W, H);
-      // Rolling buffer of the camera picture for instant replay; skipped when the device is struggling.
-      if (!this.overloaded && !this.prefs.lowEndMode) this.replayBuffer.capture(this.canvas, now);
+      this.drawCamera(this.ctx, source, W, H);
+      // Play goes on during a replay, so the live picture is archived first and the replay drawn over it.
+      this.archivePicture(now, timestamp);
+      if (this.deck.state.value.onAir) this.deck.draw(this.ctx, W, H, now);
     }
     if (this.cleanCanvas) {
       const cg = this.cleanCanvas.getContext('2d')!;
@@ -289,6 +373,7 @@ export class BroadcastEngine {
       if (this.status.value.error !== error) this.set({ error });
     }
     this.ai?.analyse(this.video, this.video.videoWidth, this.video.videoHeight, now);
+    this.output?.push(now, timestamp);
     const took = performance.now() - t0;
     if (took > 1000 / this.fpsLimit) this.slowTicks++;
     this.frames++;
@@ -307,7 +392,7 @@ export class BroadcastEngine {
     const p = this.prefs;
     if (stream) {
       this.ingest = new IngestClient(stream.gateway, this.outStream, mime, {
-        serverUrl: stream.serverUrl, streamKey: stream.streamKey, accessCode: stream.accessCode, width: streamWidth(p), height: streamHeight(p), fps: streamFps(p),
+        serverUrl: stream.serverUrl, streamKey: stream.streamKey, accessCode: stream.accessCode, width: streamWidth(p), height: streamHeight(p), fps: this.clock.streamFps(streamFps(p)),
         videoBitrate: this.currentBitrate, audioBitrate: 128_000, audioChannels: p.audioStereo ? 2 : 1, hasAudio: this.audioDest != null,
       }, {
         onState: (s, msg) => this.set({ streamState: s, streamMessage: msg, liveSinceMs: s === 'LIVE' && this.status.value.liveSinceMs === 0 ? Date.now() : s === 'STOPPED' ? 0 : this.status.value.liveSinceMs }),
@@ -345,7 +430,8 @@ export class BroadcastEngine {
     const secs = (now - this.fpsWindowStart) / 1000;
     this.renderedFps = this.frames / Math.max(0.001, secs);
     // Overload protection: if frames take longer than the budget for several seconds, lower the frame rate.
-    const slow = this.slowTicks / Math.max(1, this.frames) > 0.3 || this.renderedFps < this.fpsLimit * 0.7;
+    // A camera that itself slows down (low light) is not an overloaded phone.
+    const slow = this.slowTicks / Math.max(1, this.frames) > 0.3 || this.renderedFps < Math.min(this.fpsLimit, this.clock.outputFps(this.fpsLimit)) * 0.7;
     this.frames = 0; this.slowTicks = 0; this.fpsWindowStart = now;
     if (slow) { this.healthyStreak = 0; this.slowStreak++; if (this.slowStreak >= 3) this.overloaded = true; }
     else { this.slowStreak = 0; this.healthyStreak++; if (this.healthyStreak >= 5) this.overloaded = false; }
@@ -380,7 +466,7 @@ export class BroadcastEngine {
       fps: this.renderedFps, audioDb, health, targetKbps: Math.round(this.currentBitrate / 1000), uplinkBacklogKb: Math.round((ing?.uplinkBacklog ?? 0) / 1024),
       recordingWarning: this.recorder?.warning ?? this.cleanRecorder?.warning ?? null,
       recording: this.recorder != null && !this.recorder.stopped,
-      replaySeconds: Math.floor(this.replayBuffer.seconds),
+      replaySeconds: Math.floor(this.archive.range ? (this.archive.range.to - this.archive.range.from) / 1000 : this.replayBuffer.seconds),
     });
     } catch (error) { this.set({ error: `Broadcast health check failed: ${(error as Error).message}` }); }
     finally { this.ticking = false; }
@@ -392,6 +478,10 @@ export class BroadcastEngine {
    */
   startReplay(seconds = 8, speed = 1): boolean {
     if (this.released || !this.status.value.cameraOn) return false;
+    if (this.archive.supported) {
+      const now = archiveTime();
+      return (this.archive.range?.from ?? now) < now - 1500 && this.deck.playOnAir({ from: now - seconds * 1000, to: now }, '', speed);
+    }
     const frames = this.replayBuffer.last(seconds);
     if (frames.length < 8) return false;
     this.replayPlayer?.finish();
@@ -402,7 +492,7 @@ export class BroadcastEngine {
     return true;
   }
 
-  stopReplay() { if (this.replayPlayer) this.endReplay(performance.now()); }
+  stopReplay() { this.deck.setOnAir(false); if (this.replayPlayer) this.endReplay(performance.now()); }
 
   private endReplay(now: number) {
     this.replayPlayer?.finish();
@@ -435,7 +525,11 @@ export class BroadcastEngine {
     this.released = true;
     await this.stopLive();
     this.ticker?.stop(); this.ticker = null;
+    void this.frameReader?.cancel().catch(() => undefined); this.frameReader = null;
+    if (this.frameCallback) this.video.cancelVideoFrameCallback(this.frameCallback);
+    this.output?.stop(); this.output = null;
     this.replayPlayer?.finish(); this.replayPlayer = null; this.replayBuffer.clear();
+    this.deck.close(); void this.archive.close();
     if (this.statsTimer) clearInterval(this.statsTimer);
     for (const t of [...(this.camStream?.getTracks() ?? []), ...(this.micStream?.getTracks() ?? [])]) t.stop();
     this.camStream = null; this.micStream = null;

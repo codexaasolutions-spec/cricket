@@ -1,7 +1,23 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+/** Serves the pose library's WebAssembly from our own origin (the CSP allows nothing else). */
+const poseWasm = () => {
+  const dir = path.join(path.dirname(createRequire(import.meta.url).resolve('@mediapipe/tasks-vision')), 'wasm');
+  const files = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm'];
+  return {
+    name: 'pose-wasm',
+    configureServer(server: ViteDevServer) {
+      for (const f of files) server.middlewares.use(`/pose/${f}`, (_req, res) => { res.setHeader('Content-Type', f.endsWith('.js') ? 'text/javascript' : 'application/wasm'); fs.createReadStream(path.join(dir, f)).pipe(res); });
+    },
+    generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: Uint8Array }): string }) { for (const f of files) this.emitFile({ type: 'asset', fileName: `pose/${f}`, source: fs.readFileSync(path.join(dir, f)) }); },
+  };
+};
 
 // In development the gateway (server/) runs separately; /api and /ws are proxied to it.
 export default defineConfig(({ mode }) => {
@@ -11,6 +27,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      poseWasm(),
       VitePWA({
         registerType: 'prompt',
         injectRegister: null,
@@ -35,6 +52,8 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+          // 23 MB that only the bowling action check needs; the browser caches it on first use.
+          globIgnores: ['pose/**'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
           cleanupOutdatedCaches: true,

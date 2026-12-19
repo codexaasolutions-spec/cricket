@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 export const Routes = {
   ONBOARDING: '/onboarding', HOME: '/', TEAMS: '/teams', TEAM: '/team', PLAYERS: '/players', WIZARD: '/wizard', MATCH: '/match', STUDIO: '/studio',
   STREAM_SETTINGS: '/stream-settings', GRAPHICS: '/graphics', CONTROLLER: '/controller', HISTORY: '/history', SETTINGS: '/settings', HELP: '/help',
-  LICENSES: '/licenses', AI: '/ai',
+  LICENSES: '/licenses', AI: '/ai', BOWLING: '/bowling-action',
 } as const;
 
 export interface Location { path: string; query: URLSearchParams; hash: string }

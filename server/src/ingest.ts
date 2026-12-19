@@ -7,7 +7,7 @@ import type { WebSocket, RawData } from 'ws';
 import { hostAllowed, type Config } from './config.js';
 import { forgetSecret, log, redact, registerSecret } from './log.js';
 import { codeMatches } from './net.js';
-import { FlvParser } from './rtmp/flv.js';
+import { FlvParser, type FlvTag } from './rtmp/flv.js';
 import { RtmpPublisher, type StreamState } from './rtmp/publisher.js';
 import { RtmpUrl } from './rtmp/url.js';
 
@@ -22,6 +22,8 @@ export interface StartMessage {
   hasAudio: boolean;
 }
 
+/** Longest wait for a replaced encoder to hand over its last pictures. */
+const DRAIN_MS = 1500;
 const MAX_STDIN_BACKLOG = 32 * 1024 * 1024;
 export const activeIngests = new Set<IngestSession>();
 
@@ -35,6 +37,9 @@ export class IngestSession {
   private publisher: RtmpPublisher | null = null;
   private ffmpeg: ChildProcessWithoutNullStreams | null = null;
   private gen = 0;
+  private draining: { gen: number; ff: ChildProcessWithoutNullStreams } | null = null;
+  /** Settles once the newest encoder's output is on air. */
+  private onAir: Promise<unknown> = Promise.resolve();
   private started = false;
   private stopping = false;
   private awaitingSegment = false;
@@ -121,8 +126,7 @@ export class IngestSession {
     if (!this.started || this.stopping) return;
     if (typeof m.videoBitrate === 'number') this.params.videoBitrate = clampInt(m.videoBitrate, 300_000, 8_000_000, this.params.videoBitrate);
     log.info('encoder segment restart', { videoBitrate: this.params.videoBitrate });
-    this.killEncoder();
-    this.spawnEncoder();
+    this.spawnEncoder(this.drainEncoder());
     this.awaitingSegment = false;
   }
 
@@ -154,7 +158,9 @@ export class IngestSession {
     args.push('-map', '0:v:0', '-map', p.hasAudio ? '0:a:0' : '1:a:0');
     const enc = this.cfg.videoEncoder;
     args.push('-c:v', enc);
-    if (enc === 'libx264') args.push('-preset', this.cfg.x264Preset, '-tune', 'zerolatency', '-profile:v', 'main');
+    // A short lookahead (0.7 s, invisible behind Facebook's own delay) instead of zerolatency: without it every keyframe
+    // re-sharpens the picture and a tripod shot visibly pulses every two seconds.
+    if (enc === 'libx264') args.push('-preset', this.cfg.x264Preset, '-bf', '0', '-rc-lookahead', '20', '-x264-params', 'sliced-threads=1:sync-lookahead=0', '-profile:v', 'main');
     args.push('-pix_fmt', 'yuv420p',
       '-vf', `setpts=PTS-STARTPTS,scale=${p.width}:${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
       '-r', String(p.fps), '-fps_mode', 'cfr', '-g', String(gop), '-keyint_min', String(gop), '-sc_threshold', '0',
@@ -166,20 +172,47 @@ export class IngestSession {
     return args;
   }
 
-  private spawnEncoder() {
+  /** Lets the previous encoder finish the pictures it still holds, so a new segment does not cut a hole in the stream. */
+  private drainEncoder(): Promise<unknown> | null {
+    const old = this.ffmpeg;
+    if (!old) return null;
+    this.ffmpeg = null;
+    this.draining = { gen: this.gen, ff: old };
+    const closed = new Promise<void>((resolve) => {
+      const t = setTimeout(() => { try { old.kill('SIGKILL'); } catch { /* ignore */ } resolve(); }, DRAIN_MS);
+      old.once('close', () => { clearTimeout(t); resolve(); });
+    });
+    old.stdin.end();
+    return Promise.all([closed, this.onAir]);
+  }
+
+  private spawnEncoder(previous: Promise<unknown> | null = null) {
     const gen = ++this.gen;
     const pub = this.publisher!;
-    const offset = gen === 1 ? 0 : pub.lastTimestamp + Math.round(1000 / this.params.fps);
-    pub.requireKeyframe();
+    const current = () => gen === this.gen || gen === this.draining?.gen;
+    let offset = 0;
+    let held: FlvTag[] | null = [];
+    const emit = (tag: FlvTag) => {
+      tag.timestamp = tag.config || tag.type === 18 ? 0 : tag.timestamp + offset;
+      pub.push(tag);
+    };
+    const goOnAir = () => {
+      if (!current() || !held) return;
+      if (this.draining && this.draining.gen < gen) this.draining = null;
+      offset = gen === 1 ? 0 : pub.lastTimestamp + Math.round(1000 / this.params.fps);
+      pub.requireKeyframe();
+      const tags = held; held = null;
+      for (const tag of tags) emit(tag);
+    };
+    if (previous) this.onAir = previous.then(goOnAir); else goOnAir();
     const ff = spawn(this.cfg.ffmpegPath!, this.ffmpegArgs(), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.ffmpeg = ff;
     const parser = new FlvParser((tag) => {
-      if (gen !== this.gen) return;
-      tag.timestamp = tag.config || tag.type === 18 ? 0 : tag.timestamp + offset;
-      pub.push(tag);
+      if (!current()) return;
+      if (held) held.push(tag); else emit(tag);
     });
     ff.stdout.on('data', (b: Buffer) => {
-      if (gen !== this.gen) return;
+      if (!current()) return;
       try { parser.push(b); } catch (e) { log.warn('flv parse error', { err: String(e) }); }
     });
     ff.stdin.on('error', () => undefined);
@@ -222,6 +255,8 @@ export class IngestSession {
     const ff = this.ffmpeg;
     this.ffmpeg = null;
     this.gen++;
+    const old = this.draining; this.draining = null;
+    if (old) { try { old.ff.kill('SIGKILL'); } catch { /* ignore */ } }
     if (ff) { try { ff.stdin.destroy(); } catch { /* ignore */ } try { ff.kill('SIGKILL'); } catch { /* ignore */ } }
   }
 

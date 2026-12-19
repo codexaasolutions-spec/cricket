@@ -32,3 +32,48 @@ export class FramePacer {
     return true;
   }
 }
+
+/** A camera that delivered nothing for this long is treated as stalled and the timer takes over. */
+const CAMERA_STALL_MS = 200;
+
+const RATE_WINDOW_MS = 2000;
+const COMMON_RATES = [15, 24, 25, 30];
+
+/** Follows the real camera rate and picks which camera frames go on air, always evenly spaced. */
+export class CameraClock {
+  private last = -Infinity;
+  private windowStart = 0;
+  private count = 0;
+  private index = 0;
+  /** Camera frames per second, counted over two seconds so late callbacks do not disturb it. */
+  fps = 30;
+
+  alive(now: number): boolean { return now - this.last < CAMERA_STALL_MS; }
+
+  private get nominal(): number {
+    return COMMON_RATES.find((r) => Math.abs(r - this.fps) < (r === 30 ? 2 : 0.6)) ?? this.fps;
+  }
+  /**
+   * Every n-th camera frame. 20 fps out of a 30 fps camera would alternate short and long gaps (judder),
+   * so the nearest even division is used instead.
+   */
+  private stride(fpsLimit: number): number { return Math.max(1, Math.round(this.nominal / fpsLimit)); }
+  /** Pictures per second that go on air now. */
+  outputFps(fpsLimit: number): number { return Math.round(this.nominal / this.stride(fpsLimit)); }
+  /** Rate for the encoder. A camera slowed down by poor light may recover, so it does not lower the stream's rate. */
+  streamFps(fpsLimit: number): number {
+    const camera = this.nominal < 22 ? 30 : this.nominal;
+    return Math.round(camera / Math.max(1, Math.round(camera / fpsLimit)));
+  }
+
+  /** Call for each camera frame; true when it should be composited. */
+  frame(now: number, fpsLimit: number): boolean {
+    if (!this.alive(now)) { this.windowStart = now; this.count = 0; }
+    else if (++this.count && now - this.windowStart >= RATE_WINDOW_MS) {
+      this.fps = (this.count * 1000) / (now - this.windowStart);
+      this.windowStart = now; this.count = 0;
+    }
+    this.last = now;
+    return this.index++ % this.stride(fpsLimit) === 0;
+  }
+}

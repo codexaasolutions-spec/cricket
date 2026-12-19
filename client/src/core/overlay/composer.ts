@@ -161,7 +161,11 @@ export class OverlayComposer {
 
   /** Shows or hides the REPLAY tag (the engine switches the picture itself). */
   setReplay(on: boolean, now: number, slow = false) {
-    if (this.replay?.on === on && this.replay.slow === slow) return;
+    if (this.replay?.on === on) {
+      // Only the wording changes (speed changed on air): no new entrance animation.
+      if (this.replay.slow !== slow) { this.replay.slow = slow; this.version++; }
+      return;
+    }
     this.replay = { on, at: now, slow };
     this.version++;
   }

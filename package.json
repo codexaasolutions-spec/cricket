@@ -15,6 +15,7 @@
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
     "smoke": "tsx scripts/smoke.ts",
     "test:smoke": "npm run build -w client && tsx scripts/smoke.ts",
+    "stability": "tsx scripts/camera-stability.ts",
     "package": "node scripts/package.mjs"
   },
   "engines": {

@@ -14,6 +14,7 @@ import { StreamSettingsScreen } from './ui/screens/StreamSettingsScreen';
 import { GraphicsStudioScreen } from './ui/screens/GraphicsStudioScreen';
 import { ControllerScreen } from './ui/screens/ControllerScreen';
 import { AiAssistantScreen } from './ui/screens/AiAssistantScreen';
+import { BowlingActionScreen } from './ui/screens/BowlingActionScreen';
 import { ScreenScaffold } from './ui/components/common';
 
 export function App({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: () => void }) {
@@ -57,6 +58,7 @@ function route(path: string, query: URLSearchParams) {
     case Routes.SETTINGS: return <SettingsScreen />;
     case Routes.HELP: return <HelpScreen />;
     case Routes.LICENSES: return <LicensesScreen />;
+    case Routes.BOWLING: return <BowlingActionScreen />;
     case Routes.AI: return <AiAssistantScreen />;
   }
   if ((p = match(`${Routes.TEAM}/:id`, path))) return <TeamEditScreen key={p.id} teamId={p.id} />;

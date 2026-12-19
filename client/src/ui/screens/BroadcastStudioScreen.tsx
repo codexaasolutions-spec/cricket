@@ -24,6 +24,7 @@ import { scorecardCues } from '../../core/overlay/scorecards';
 import { Ball, Ev, MatchEngine, type HighlightType } from '../../core/scoring';
 import { parseZones, type Suggestion } from '../../core/ai/detector';
 import { downloadBlob } from '../../export/exporter';
+import { ReplayRoom, useBallMarks } from './ReplayRoom';
 
 const NO_SUGGESTION = new Observable<Suggestion | null>(null);
 const NO_HISTORY = new Observable<ReviewedSuggestion[]>([]);
@@ -166,6 +167,8 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
   const [dialog, setDialog] = useState<StudioDialog | null>(null);
   const [showScoring, setShowScoring] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [replayRoom, setReplayRoom] = useState(false);
+  useBallMarks(lm, engine);
   const [torch, setTorch] = useState(false);
   // Facebook accepts the video before anyone can see it: the operator still has to publish it in Live Producer.
   const toFacebook = /(^|\.)facebook\.com(:|\/|$)/i.test(streamPrefs.serverUrl.replace(/^rtmps?:\/\//i, ''));
@@ -256,9 +259,11 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
               <button className="btn btn-outline" disabled={!status.cameraOn} onClick={() => playReplay(8, 1)}>{wt(t, 'replay')}</button>
               <button className="btn btn-outline" disabled={!status.cameraOn} onClick={() => playReplay(6, 0.5)}>{wt(t, 'replay_slow')}</button>
             </>}
+          {engine.archive.supported && <button className={`btn ${replayRoom ? 'btn-signal' : 'btn-outline'}`} aria-pressed={replayRoom} onClick={() => setReplayRoom(!replayRoom)}>{wt(t, 'replay_room')}</button>}
         </div>
         {replayMsg && <p className="mt-2 text-signal" role="status">{replayMsg}</p>}
       </div>
+      {replayRoom && <ReplayRoom lm={lm} engine={engine} />}
       <div className="scroll-x flex items-center gap-1.5 py-1 md:flex-wrap">
         {!isLive && !status.recording
           ? <button className="btn btn-live !font-bold" onClick={() => setDialog('readiness')}>{t('go_live')}</button>

@@ -1,4 +1,5 @@
 /* Port of ui/screens/HomeScreens.kt: onboarding, home, history, settings, help, licences. */
+import { deleteReplays } from '../../broadcast/replayArchive';
 import { useRef, useState } from 'react';
 import { useI18n, useT, type StringKey } from '../../i18n';
 import { Routes, useNav } from '../router';
@@ -70,6 +71,7 @@ export function HomeScreen() {
             [t('broadcast_settings'), t('broadcast_settings_sub'), () => nav.navigate(Routes.STREAM_SETTINGS)],
             [t('scorer_phone'), t('scorer_phone_sub'), () => nav.navigate(Routes.CONTROLLER)],
             [t('ai_assistant'), t('ai_assistant_sub'), () => nav.navigate(Routes.AI)],
+            [wt(t, 'action_title'), wt(t, 'action_sub'), () => nav.navigate(Routes.BOWLING)],
           ]} />
           <SectionLabel>{t('library')}</SectionLabel>
           <Grid items={[
@@ -163,7 +165,7 @@ export function HistoryScreen() {
         ))}
       </div>
       {deleting && <ConfirmDialog title={t('delete_match')} text={t('delete_match_text', deleting.title)} confirm={t('delete')} destructive
-        onConfirm={async () => { if (s.live.value?.matchId === deleting.id) s.closeMatch(); await s.repo.deleteMatch(deleting.id); }} onDismiss={() => setDeleting(null)} />}
+        onConfirm={async () => { if (s.live.value?.matchId === deleting.id) s.closeMatch(); await s.repo.deleteMatch(deleting.id); await deleteReplays(deleting.id).catch(() => undefined); }} onDismiss={() => setDeleting(null)} />}
     </ScreenScaffold>
   );
 }
@@ -255,6 +257,7 @@ export function LicensesScreen() {
     ['qrcode (QR code generation)', 'MIT License — Ryan Day'],
     ['jsQR (QR code scanning)', 'Apache License 2.0 — Cosmo Wolfe'],
     ['Vite, vite-plugin-pwa, Workbox', 'MIT License — Evan You & contributors; Anthony Fu & contributors; Google LLC'],
+    ['MediaPipe Tasks Vision and pose model (bowling action check)', 'Apache License 2.0 — Google LLC'],
     ['Tailwind CSS', 'MIT License — Tailwind Labs, Inc.'],
     ['Gateway: ws, selfsigned', 'MIT License — Einar Otto Stangvik & contributors; José F. Romaniello'],
     ['Gateway: FFmpeg (via ffmpeg-static) with x264', 'GPL v2+ (FFmpeg built with libx264) — FFmpeg developers, VideoLAN. Runs as a separate process on the gateway; source at ffmpeg.org / videolan.org.'],

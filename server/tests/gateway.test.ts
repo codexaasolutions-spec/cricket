@@ -2,6 +2,7 @@
 // (WebM MediaRecorder chunks → ffmpeg → RTMP server), and the two-phone relay with the real client
 // sync protocol code.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
@@ -160,6 +161,36 @@ describe('Ingest (browser → gateway → RTMP)', () => {
     expect(r.errors).toBe('');
     expect(states).toContain('STOPPED');
   });
+
+  it('a recorder restart (bitrate change) loses no pictures the encoder was still holding', async () => {
+    const clip = path.join(tmp, 'segment.webm');
+    makeWebm(clip, 4);
+    const rtmpPort = await freePort();
+    const out = path.join(tmp, 'segments.flv');
+    const listener = await rtmpListener(rtmpPort, out);
+    const ws = new WebSocket(`ws://127.0.0.1:${gw.port}/ws/ingest`);
+    await new Promise((r) => ws.once('open', r));
+    let live = false;
+    ws.on('message', (d) => { if (JSON.parse(String(d)).state === 'LIVE') live = true; });
+    ws.send(JSON.stringify({ type: 'start', serverUrl: `rtmp://127.0.0.1:${rtmpPort}/live/`, streamKey: 'test-key', mimeType: 'video/webm',
+      width: 640, height: 360, fps: 30, videoBitrate: 800_000, audioBitrate: 128_000, audioChannels: 1, hasAudio: true }));
+    await waitFor(() => live, 15_000, 'LIVE');
+    const data = fs.readFileSync(clip);
+    for (let segment = 0; segment < 3; segment++) {
+      if (segment) ws.send(JSON.stringify({ type: 'segment', videoBitrate: 600_000 }));
+      for (let i = 0; i < 16; i++) { ws.send(data.subarray(Math.floor((i * data.length) / 16), Math.floor(((i + 1) * data.length) / 16))); await sleep(250); }
+    }
+    await sleep(2500);
+    ws.send(JSON.stringify({ type: 'stop' }));
+    await new Promise((r) => ws.once('close', r));
+    expect(await exited(listener, 20_000)).toBe(true);
+    const r = inspect(out);
+    expect(r.errors).toBe('');
+    const frames = spawnSync(FFMPEG, ['-i', out, '-map', '0:v', '-f', 'framecrc', '-fps_mode', 'passthrough', '-'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => /^0,/.test(l)).map((l) => Number(l.split(',')[2]));
+    // 3 x 4 s at 30 fps; the old gateway lost 12 at every restart. Only the last encoder's lookahead may be cut by "stop".
+    expect(frames.length).toBeGreaterThan(315);
+    for (let i = 1; i < frames.length; i++) expect(frames[i]).toBeGreaterThan(frames[i - 1]);
+  }, 60_000);
 
   it('never reports LIVE when the destination cannot be reached', async () => {
     const port = await freePort();

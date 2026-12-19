@@ -72,21 +72,28 @@ function Studio({ lm }: { lm: LiveMatch }) {
       engineRef.current = e; aiRef.current = assistant;
       setEngine(e); setAi(assistant);
     } catch (err) {
-      if (generation === startGeneration.current) setStartError(`${t('perm_title')}: ${cameraError(err)}`);
+      if (generation === startGeneration.current) setStartError(`${t('perm_title')}: ${cameraError(err)}${(err as Error)?.name === 'NotAllowedError' ? `. ${wt(t, 'perm_denied_hint')}` : ''}`);
       await e.release(); assistant?.release();
     } finally { startInProgress.current = false; if (mounted.current) setStarting(false); }
   }, [lm, s, t]);
 
-  // Auto-start when permission was already granted earlier (no prompt needed).
+  // Ask for access as soon as the studio opens, and start by itself when the user allows it later in the site settings.
+  const autoAsked = useRef(false);
   useEffect(() => {
     let alive = true;
+    let status: PermissionStatus | null = null;
+    const onChange = () => { if (alive && status?.state === 'granted') void start(); };
     (async () => {
       try {
         const c = await navigator.permissions.query({ name: 'camera' as PermissionName });
-        if (alive && c.state === 'granted') void start();
+        if (!alive) return;
+        status = c;
+        c.addEventListener('change', onChange);
+        // Ask only once per visit: Chrome blocks sites whose prompt is dismissed repeatedly.
+        if (c.state === 'granted' || (c.state === 'prompt' && !autoAsked.current)) { autoAsked.current = true; void start(); }
       } catch { /* Permissions API unavailable: wait for the button */ }
     })();
-    return () => { alive = false; };
+    return () => { alive = false; status?.removeEventListener('change', onChange); };
   }, [start]);
 
   // Release the camera when leaving the studio.
@@ -115,6 +122,7 @@ function Studio({ lm }: { lm: LiveMatch }) {
         <p className="pt-2 text-muted">{t('perm_camera')}</p>
         <p className="pt-2 text-muted">{t('perm_mic')}</p>
         <p className="pt-2 text-muted">{wt(t, 'perm_web_foreground')}</p>
+        <p className="pt-2 text-muted">{wt(t, 'perm_overlay_hint')}</p>
         {!window.isSecureContext && <p className="pt-2 text-wicket">{wt(t, 'needs_https')}</p>}
         {startError && <p className="pt-3 text-wicket" role="alert">{startError}</p>}
         <button className="btn mt-4" onClick={() => void start()} disabled={starting}>{starting ? '…' : t('allow')}</button>

@@ -6,6 +6,9 @@ export const en = {
  "sync_last": "Last update",
  "sync_reconnects": "Reconnects",
  "sync_stale": "Waiting for a healthy scoring link",
+ "card_batting_scorecard": "Batting scorecard",
+ "card_bowling_scorecard": "Bowling scorecard",
+ "card_match_summary": "Match summary",
  "card_innings_analysis": "Innings analysis",
  "card_information": "Information / sponsor",
  "lower_third_title": "Lower third heading",
@@ -173,7 +176,7 @@ export const en = {
  "fb_step_3": "Copy the Server URL (rtmps://live-api-s.facebook.com:443/rtmp/).",
  "fb_step_4": "Copy the Stream key. Treat it like a password: anyone with it can stream to your Page.",
  "fb_step_5": "Paste both into Broadcast settings, tap Save, then Test connection.",
- "fb_step_6": "Tap GO LIVE in the studio. When Facebook shows the preview, press Go live in Live Producer.",
+ "fb_step_6": "Tap GO LIVE in the studio. When Facebook shows the preview, press Go live in Live Producer. Viewers see nothing until you do. Use a second phone or computer for this: the camera phone must stay on this page.",
  "fielder": "Fielder / catcher",
  "forget_key": "Forget key",
  "found_on_wifi": "Found on this network",
@@ -479,6 +482,9 @@ export const en = {
 export type StringKey = keyof typeof en;
 
 export const ur: Partial<Record<StringKey, string>> = {
+ "card_batting_scorecard": "بیٹنگ اسکور کارڈ",
+ "card_bowling_scorecard": "بولنگ اسکور کارڈ",
+ "card_match_summary": "میچ کا خلاصہ",
  "download_diagnostics": "تشخیصی معلومات ڈاؤن لوڈ کریں",
  "sync_version": "ہم آہنگ ورژن",
  "sync_last": "آخری اپ ڈیٹ",
@@ -651,7 +657,7 @@ export const ur: Partial<Record<StringKey, string>> = {
  "fb_step_3": "سرور یو آر ایل کاپی کریں (rtmps://live-api-s.facebook.com:443/rtmp/)۔",
  "fb_step_4": "اسٹریم کی کاپی کریں۔ اسے پاس ورڈ کی طرح سنبھالیں: جس کے پاس یہ ہو وہ آپ کے پیج پر اسٹریم کر سکتا ہے۔",
  "fb_step_5": "دونوں کو براڈکاسٹ ترتیبات میں پیسٹ کریں، محفوظ کریں، پھر ٹیسٹ کنکشن دبائیں۔",
- "fb_step_6": "اسٹوڈیو میں GO LIVE دبائیں۔ جب فیس بک پر پریویو آ جائے تو لائیو پروڈیوسر میں Go live دبائیں۔",
+ "fb_step_6": "اسٹوڈیو میں GO LIVE دبائیں۔ جب فیس بک پر پریویو آ جائے تو لائیو پروڈیوسر میں Go live دبائیں۔ اس کے بغیر ناظرین کو کچھ نظر نہیں آئے گا۔ یہ کام دوسرے فون یا کمپیوٹر پر کریں، کیمرے والا فون اسی صفحے پر رہے۔",
  "fielder": "فیلڈر / کیچ پکڑنے والا",
  "forget_key": "کی بھول جائیں",
  "found_on_wifi": "اس نیٹ ورک پر ملے",

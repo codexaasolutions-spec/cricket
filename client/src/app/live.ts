@@ -9,6 +9,7 @@ import { OverlayComposer, type GraphicsSettings } from '../core/overlay';
 import type { Repository } from '../data/repository';
 import { Observable } from '../data/settings';
 import { RetryableCommandError, type Ack } from '../core/sync/protocol';
+import { inningsCues, scorecardCues } from '../core/overlay/scorecards';
 
 export class LiveMatch {
   private _engine: MatchEngine;
@@ -86,7 +87,12 @@ export class LiveMatch {
     this.state.set(s);
     this.composer.update(s, performance.now());
     if (s.status === 'COMPLETED' && s.result && s.lastHighlights.some((h) => h.type === 'MATCH_WON')) {
-      this.composer.showCard('MATCH_RESULT', performance.now() + 6000, 15_000);
+      // As on TV: the result first, then the summary and every innings' scorecard.
+      const d = this.composer.broadcastData;
+      if (d) this.composer.playCards(scorecardCues(d), performance.now() + 6000);
+    } else if (s.status === 'INNINGS_BREAK' && s.lastHighlights.some((h) => h.type === 'INNINGS_BREAK')) {
+      const d = this.composer.broadcastData;
+      if (d) this.composer.playCards(inningsCues(d, d.scorecards().length - 1), performance.now() + 6000);
     }
     this.onChanged?.(s);
     if (!this.remoteApplying) this.persist();

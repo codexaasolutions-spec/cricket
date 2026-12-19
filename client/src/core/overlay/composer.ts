@@ -7,6 +7,7 @@ import { Animations, EventAnimation } from './animations';
 import { CARD_TYPES, Cards, type CardType } from './cards';
 import { Ctx, Scorebars } from './scorebars';
 import { historySummary } from './history';
+import type { CardCue } from './scorecards';
 
 interface ActiveCard { type: CardType; arg: string | null; shownAt: number; hideAt: number | null; hidingFrom: number | null }
 const MAX_CUES = 4;
@@ -26,6 +27,8 @@ export class OverlayComposer {
   private card: ActiveCard | null = null;
   /** Next card waiting for the visible one to finish leaving (scenes change in sequence, never pop). */
   private pendingCard: { type: CardType; arg: string | null; autoHideMs: number | null } | null = null;
+  /** Cards played one after another (full scorecard); stops when scoring resumes or another card is chosen. */
+  private playlist: { cues: CardCue[]; next: number; loop: boolean } | null = null;
   private replay: { on: boolean; at: number; slow: boolean } | null = null;
   private lastEventCount = -1;
   private lastState: MatchState | null = null;
@@ -62,8 +65,10 @@ export class OverlayComposer {
     this.version++;
     const count = state.eventCount;
     if (this.lastEventCount >= 0 && (count < this.lastEventCount || (count === this.lastEventCount && state !== this.lastState))) {
-      this.queue = []; this.current = null; this.card = null; this.pendingCard = null;
+      this.queue = []; this.current = null; this.card = null; this.pendingCard = null; this.playlist = null;
     } else if (this.lastEventCount >= 0 && count > this.lastEventCount) {
+      // Never cover live play: the next ball or innings takes a running scorecard off air.
+      if (this.playlist && state.status === 'IN_PROGRESS') this.hideCard(_now);
       // A stale selection snapshot must not replay the previous delivery's highlight.
       if (state.lastEventId !== this.lastEventId) this.enqueueHighlights(state, _now);
       // Selection events introduce actual new players; strike swaps must never cue a new batter.
@@ -110,7 +115,27 @@ export class OverlayComposer {
     this.version++;
   }
 
+  get isPlayingCards(): boolean { return this.playlist != null; }
+
+  /** Plays cards in order, e.g. the whole scorecard; with loop it repeats until hidden. */
+  playCards(cues: CardCue[], now: number, loop = false) {
+    if (!cues.length) return;
+    this.showCard(cues[0].type, now, cues[0].ms, cues[0].arg);
+    this.playlist = { cues, next: 1, loop };
+  }
+
+  private nextCue(): CardCue | null {
+    const p = this.playlist;
+    if (!p) return null;
+    if (p.next >= p.cues.length) {
+      if (!p.loop) { this.playlist = null; return null; }
+      p.next = 0;
+    }
+    return p.cues[p.next++];
+  }
+
   showCard(type: CardType, now: number, autoHideMs: number | null = null, arg: string | null = null) {
+    this.playlist = null;
     const c = this.card;
     if (c && c.type === type && c.arg === arg && c.hidingFrom == null) {
       c.hideAt = autoHideMs != null ? now + autoHideMs : null;
@@ -128,6 +153,7 @@ export class OverlayComposer {
   }
 
   hideCard(now: number) {
+    this.playlist = null;
     this.pendingCard = null;
     if (this.card && this.card.hidingFrom == null) this.card.hidingFrom = now;
     this.version++;
@@ -235,6 +261,8 @@ export class OverlayComposer {
         this.card = null;
         const next = this.pendingCard;
         this.pendingCard = null;
+        const cue = next ? null : this.nextCue();
+        if (cue) this.card = { type: cue.type, arg: cue.arg, shownAt: now, hideAt: now + cue.ms, hidingFrom: null };
         if (next) this.card = { type: next.type, arg: next.arg, shownAt: now, hideAt: next.autoHideMs != null ? now + next.autoHideMs : null, hidingFrom: null };
         this.version++;
       }

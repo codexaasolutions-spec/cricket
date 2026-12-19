@@ -3,13 +3,18 @@ import { Colors, Ease, Text } from './canvas';
 import type { PlayerStatLine, TeamInfo } from './data';
 import type { Ctx } from './scorebars';
 import { inningsAnalysis } from './league';
+import { battingScorecard, bowlingScorecard, matchSummary } from './scorecards';
 
 export type CardType =
   | 'MATCH_INTRO' | 'TOURNAMENT_TITLE' | 'TOSS' | 'PLAYING_XI_A' | 'PLAYING_XI_B' | 'BATTER_CARD' | 'BOWLER_CARD'
   | 'PARTNERSHIP' | 'FALL_OF_WICKETS' | 'LAST_WICKET' | 'INNINGS_BREAK' | 'MATCH_RESULT' | 'PLAYER_OF_MATCH'
-  | 'PLAYER_STATS' | 'OFFICIALS' | 'TARGET' | 'TIMEOUT' | 'INNINGS_START' | 'BATTING_COMPARISON' | 'BOWLING_COMPARISON' | 'STANDINGS' | 'HEAD_TO_HEAD' | 'INFORMATION' | 'INNINGS_ANALYSIS';
+  | 'PLAYER_STATS' | 'OFFICIALS' | 'TARGET' | 'TIMEOUT' | 'INNINGS_START' | 'BATTING_COMPARISON' | 'BOWLING_COMPARISON' | 'STANDINGS' | 'HEAD_TO_HEAD' | 'INFORMATION' | 'INNINGS_ANALYSIS'
+  | 'BATTING_SCORECARD' | 'BOWLING_SCORECARD' | 'MATCH_SUMMARY';
 
 export const CARD_TYPES: Record<CardType, { label: string; fullScreen: boolean }> = {
+  MATCH_SUMMARY: { label: 'Match summary', fullScreen: true },
+  BATTING_SCORECARD: { label: 'Batting scorecard', fullScreen: true },
+  BOWLING_SCORECARD: { label: 'Bowling scorecard', fullScreen: true },
   INNINGS_ANALYSIS: { label: 'Innings analysis', fullScreen: true },
   INFORMATION: { label: 'Information / sponsor', fullScreen: false },
   STANDINGS: { label: 'Local tournament standings', fullScreen: true },
@@ -45,6 +50,7 @@ export function cardsFor(cfg: { teamA: { scoreOnly: boolean }; teamB: { scoreOnl
     if (c === 'PLAYING_XI_A') return !a;
     if (c === 'PLAYING_XI_B') return !b;
     if (c === 'PLAYER_STATS' || c === 'PLAYER_OF_MATCH') return !(a && b);
+    if (c === 'BATTING_SCORECARD' || c === 'BOWLING_SCORECARD') return !(a && b);
     if (c === 'BATTING_COMPARISON' || c === 'BOWLING_COMPARISON') return !(a && b);
     if (c === 'BATTER_CARD' || c === 'BOWLER_CARD' || c === 'PARTNERSHIP' || c === 'LAST_WICKET') return !(a && b);
     return true;
@@ -61,6 +67,15 @@ export const Cards = {
     c.multiplyAlpha(p);
     if (CARD_TYPES[type].fullScreen) c.translate(0, (1 - p) * 40); else c.translate((1 - p) * -60, 0);
     switch (type) {
+      case 'MATCH_SUMMARY':
+        matchSummary(x);
+        break;
+      case 'BATTING_SCORECARD':
+        battingScorecard(x, arg);
+        break;
+      case 'BOWLING_SCORECARD':
+        bowlingScorecard(x, arg);
+        break;
       case 'INNINGS_ANALYSIS':
         inningsAnalysis(x);
         break;

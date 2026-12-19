@@ -20,6 +20,7 @@ import { probeDestination } from '../../app/gateway';
 import { SecureStore } from '../../data/secure';
 import { Observable } from '../../data/settings';
 import { cardsFor, type CardType } from '../../core/overlay';
+import { scorecardCues } from '../../core/overlay/scorecards';
 import { Ball, Ev, MatchEngine, type HighlightType } from '../../core/scoring';
 import { parseZones, type Suggestion } from '../../core/ai/detector';
 import { downloadBlob } from '../../export/exporter';
@@ -166,6 +167,14 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
   const [showScoring, setShowScoring] = useState(true);
   const [muted, setMuted] = useState(false);
   const [torch, setTorch] = useState(false);
+  // Facebook accepts the video before anyone can see it: the operator still has to publish it in Live Producer.
+  const toFacebook = /(^|\.)facebook\.com(:|\/|$)/i.test(streamPrefs.serverUrl.replace(/^rtmps?:\/\//i, ''));
+  const [fbNotice, setFbNotice] = useState<'publish' | 'saved' | null>(null);
+  const wasLive = useRef(false);
+  useEffect(() => {
+    if (status.streamState === 'LIVE' && !wasLive.current) { wasLive.current = true; if (toFacebook) setFbNotice('publish'); }
+    else if (status.streamState === 'STOPPED' && wasLive.current) { wasLive.current = false; if (toFacebook) setFbNotice('saved'); }
+  }, [status.streamState, toFacebook]);
   const [replayMsg, setReplayMsg] = useState<string | null>(null);
   useEffect(() => { if (!replayMsg) return; const tm = setTimeout(() => setReplayMsg(null), 3500); return () => clearTimeout(tm); }, [replayMsg]);
   const playReplay = (seconds: number, speed: number) => { if (!engine.startReplay(seconds, speed)) setReplayMsg(wt(t, 'replay_not_ready')); };
@@ -218,6 +227,13 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
 
   const controls = (
     <div className="w-full">
+      {fbNotice && (
+        <div className="mb-3 rounded-md bg-signal/15 p-3" role="alert">
+          {fbNotice === 'publish' && <div className="font-bold">{wt(t, 'fb_publish_title')}</div>}
+          <p className="text-[14px]">{wt(t, fbNotice === 'publish' ? 'fb_publish_text' : 'fb_saved_note')}</p>
+          <button className="btn btn-outline mt-2" onClick={() => setFbNotice(null)}>{fbNotice === 'publish' ? wt(t, 'fb_publish_done') : t('close')}</button>
+        </div>
+      )}
       <div className="cue-bank mb-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="label-small !mt-0">{t('graphics')}</span>
@@ -228,6 +244,8 @@ function StudioLive({ lm, engine, ai, haptics, toast, showToast, onLeave }: {
           }}>{t('show_scorebar')}</button>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button className="btn btn-signal" onClick={() => { const d = lm.composer.broadcastData; if (d) lm.composer.playCards(scorecardCues(d), performance.now(), true); }}>{wt(t, 'full_scorecard')}</button>
+          <button className="btn btn-outline" onClick={() => lm.composer.hideCard(performance.now())}>{wt(t, 'stop_scorecard')}</button>
           {(['FOUR', 'SIX', 'WICKET'] as const).map((type) => <button key={type} className="btn btn-outline" onClick={() => lm.composer.trigger(type)}>{type}</button>)}
           <button className="btn btn-outline" onClick={() => lm.composer.showCard('BATTER_CARD', performance.now(), 8000)}>{t('batter')}</button>
           <button className="btn btn-outline" onClick={() => lm.composer.showCard('BOWLER_CARD', performance.now(), 8000)}>{t('bowler')}</button>
@@ -495,7 +513,7 @@ function PairDialog({ onDismiss }: { onDismiss: () => void }) {
 
 export function cardLabel(t: T, c: CardType): string {
   const m: Record<CardType, StringKey> = {
-    INNINGS_ANALYSIS: 'card_innings_analysis',
+    INNINGS_ANALYSIS: 'card_innings_analysis', BATTING_SCORECARD: 'card_batting_scorecard', BOWLING_SCORECARD: 'card_bowling_scorecard', MATCH_SUMMARY: 'card_match_summary',
     INFORMATION: 'card_information',
     STANDINGS: 'card_standings', HEAD_TO_HEAD: 'card_head_to_head',
     TARGET: 'card_target', TIMEOUT: 'card_timeout', INNINGS_START: 'card_innings_start', BATTING_COMPARISON: 'card_batting_comparison', BOWLING_COMPARISON: 'card_bowling_analysis',

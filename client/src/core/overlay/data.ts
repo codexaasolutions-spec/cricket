@@ -2,6 +2,9 @@
 import type { MatchState } from '../scoring/state';
 import type { TeamSheet, PlayerRef } from '../scoring/model';
 import { formatFixed } from '../util';
+import { Scorecard, type InningsCard } from '../scoring/scorecard';
+
+export interface AirInnings { card: InningsCard; batting: TeamInfo; bowling: TeamInfo; battersHidden: boolean; bowlersHidden: boolean }
 
 export interface TeamInfo { id: string; name: string; short: string; primary: number; secondary: number; logoKey: string | null }
 
@@ -55,6 +58,20 @@ export class BroadcastData implements BroadcastDataInit {
       overs: inn.overs.map((o) => ({ number: o.index + 1, runs: o.runs, wickets: o.wickets })),
     };
   }
+  /** Full scorecards of every innings played so far, as shown on air. */
+  scorecards(): AirInnings[] {
+    const s = this.state;
+    if (!s) return [];
+    if (!this.airInnings) {
+      this.airInnings = Scorecard.from(s).innings.map((card, i) => {
+        const batA = s.innings[i].battingTeamId === this.teamA.id;
+        const [bat, bowl] = batA ? [s.config.teamA, s.config.teamB] : [s.config.teamB, s.config.teamA];
+        return { card, batting: batA ? this.teamA : this.teamB, bowling: batA ? this.teamB : this.teamA, battersHidden: bat.scoreOnly, bowlersHidden: bowl.scoreOnly };
+      });
+    }
+    return this.airInnings;
+  }
+  private airInnings: AirInnings[] | null = null;
   standings: PlayerStatLine[] = [];
   headToHead: PlayerStatLine[] = [];
   bowlingComparison(): PlayerStatLine[] {
